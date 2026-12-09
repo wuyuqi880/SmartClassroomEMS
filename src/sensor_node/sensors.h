@@ -9,6 +9,20 @@
 #define SENSOR_INTERVAL_MS 100
 #define SENSOR_RING_BUFFER_CAPACITY 64U
 
+#define SENSOR_SYNC_RUN_A_NONE 0
+#define SENSOR_SYNC_RUN_B_MUTEX 1
+#define SENSOR_SYNC_RUN_C_PRIO_INHERIT 2
+
+#ifndef SENSOR_SYNC_MODE
+#define SENSOR_SYNC_MODE SENSOR_SYNC_RUN_B_MUTEX
+#endif
+
+#if SENSOR_SYNC_MODE != SENSOR_SYNC_RUN_A_NONE && \
+    SENSOR_SYNC_MODE != SENSOR_SYNC_RUN_B_MUTEX && \
+    SENSOR_SYNC_MODE != SENSOR_SYNC_RUN_C_PRIO_INHERIT
+#error "Invalid SENSOR_SYNC_MODE"
+#endif
+
 typedef struct
 {
     int building_id;
@@ -44,7 +58,7 @@ typedef struct
 
 } BuildingThreadArgs;
 
-/* Sensor initialization */
+/* Repeated success is a no-op; cleanup failures prevent unsafe retries. */
 void sensor_module_init(void);
 
 /* Collect readings for all classrooms */

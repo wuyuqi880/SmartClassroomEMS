@@ -17,6 +17,14 @@
 #include "sensors.h"
 
 static pthread_mutex_t print_mutex = PTHREAD_MUTEX_INITIALIZER;
+#if SENSOR_SYNC_MODE != SENSOR_SYNC_RUN_A_NONE
+static pthread_mutex_t sensor_data_mutex;
+#endif
+static int sensor_sync_ready;
+static int sensor_sync_init_status = EAGAIN;
+static int sensor_sync_cleanup_status;
+static int sensor_module_init_status = EAGAIN;
+static int sensor_module_initialized;
 
 #define TEMPERATURE_HISTORY_SIZE 3
 #define STUCK_SAMPLE_THRESHOLD 10U
@@ -57,15 +65,174 @@ typedef struct
 
 static ClassroomFilterState classroom_filter_states[TOTAL_CLASSROOMS];
 static SensorDataBuffer sensor_data_buffer;
-static pthread_mutex_t sensor_data_buffer_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 
 /* Message pulse code for timer notifications */
 #define SENSOR_TIMER_PULSE_CODE (_PULSE_CODE_MINAVAIL + 1)
 
+static int initialize_sensor_data_sync(void)
+{
+    if (sensor_sync_cleanup_status != 0)
+    {
+        return sensor_sync_cleanup_status;
+    }
+
+    if (sensor_sync_ready)
+    {
+        return 0;
+    }
+
+#if SENSOR_SYNC_MODE == SENSOR_SYNC_RUN_A_NONE
+    sensor_sync_ready = 1;
+    sensor_sync_init_status = 0;
+    return 0;
+#elif SENSOR_SYNC_MODE == SENSOR_SYNC_RUN_B_MUTEX
+    int status = pthread_mutex_init(&sensor_data_mutex, NULL);
+
+    sensor_sync_init_status = status;
+
+    if (status == 0)
+    {
+        sensor_sync_ready = 1;
+    }
+
+    return status;
+#elif SENSOR_SYNC_MODE == SENSOR_SYNC_RUN_C_PRIO_INHERIT
+    pthread_mutexattr_t attributes;
+    int status = pthread_mutexattr_init(&attributes);
+
+    if (status != 0)
+    {
+        sensor_sync_init_status = status;
+        return status;
+    }
+
+    status = pthread_mutexattr_setprotocol(
+        &attributes,
+        PTHREAD_PRIO_INHERIT
+    );
+
+    int mutex_initialized = 0;
+
+    if (status == 0)
+    {
+        status = pthread_mutex_init(&sensor_data_mutex, &attributes);
+
+        if (status == 0)
+        {
+            mutex_initialized = 1;
+        }
+    }
+
+    int destroy_status = pthread_mutexattr_destroy(&attributes);
+
+    if (destroy_status != 0)
+    {
+        fprintf(
+            stderr,
+            "Sensor mutex attribute cleanup failed: %d\n",
+            destroy_status
+        );
+
+        if (status == 0 && mutex_initialized)
+        {
+            int cleanup_status = pthread_mutex_destroy(&sensor_data_mutex);
+
+            if (cleanup_status != 0)
+            {
+                fprintf(
+                    stderr,
+                    "Sensor data mutex cleanup failed: %d\n",
+                    cleanup_status
+                );
+                sensor_sync_cleanup_status = cleanup_status;
+            }
+
+            status = destroy_status;
+        }
+    }
+
+    sensor_sync_init_status = status;
+
+    if (status == 0)
+    {
+        sensor_sync_ready = 1;
+    }
+
+    return status;
+#endif
+}
+
+static int destroy_sensor_data_sync(void)
+{
+    if (!sensor_sync_ready)
+    {
+        return 0;
+    }
+
+#if SENSOR_SYNC_MODE == SENSOR_SYNC_RUN_A_NONE
+    sensor_sync_ready = 0;
+    sensor_sync_init_status = EAGAIN;
+    return 0;
+#else
+    int status = pthread_mutex_destroy(&sensor_data_mutex);
+
+    sensor_sync_ready = 0;
+
+    if (status == 0)
+    {
+        sensor_sync_init_status = EAGAIN;
+    }
+    else
+    {
+        sensor_sync_cleanup_status = status;
+    }
+
+    return status;
+#endif
+}
+
+static int sensor_data_lock(void)
+{
+    if (sensor_sync_cleanup_status != 0)
+    {
+        return sensor_sync_cleanup_status;
+    }
+
+    if (!sensor_sync_ready)
+    {
+        return sensor_sync_init_status;
+    }
+
+#if SENSOR_SYNC_MODE == SENSOR_SYNC_RUN_A_NONE
+    return 0;
+#else
+    return pthread_mutex_lock(&sensor_data_mutex);
+#endif
+}
+
+static int sensor_data_unlock(void)
+{
+    if (sensor_sync_cleanup_status != 0)
+    {
+        return sensor_sync_cleanup_status;
+    }
+
+    if (!sensor_sync_ready)
+    {
+        return sensor_sync_init_status;
+    }
+
+#if SENSOR_SYNC_MODE == SENSOR_SYNC_RUN_A_NONE
+    return 0;
+#else
+    return pthread_mutex_unlock(&sensor_data_mutex);
+#endif
+}
+
 int sensor_data_buffer_init(void)
 {
-    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+    int status = sensor_data_lock();
 
     if (status != 0)
     {
@@ -74,7 +241,7 @@ int sensor_data_buffer_init(void)
 
     memset(&sensor_data_buffer, 0, sizeof(sensor_data_buffer));
 
-    return pthread_mutex_unlock(&sensor_data_buffer_mutex);
+    return sensor_data_unlock();
 }
 
 int sensor_data_buffer_insert(const SensorReading *reading)
@@ -84,7 +251,7 @@ int sensor_data_buffer_insert(const SensorReading *reading)
         return EINVAL;
     }
 
-    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+    int status = sensor_data_lock();
 
     if (status != 0)
     {
@@ -101,7 +268,7 @@ int sensor_data_buffer_insert(const SensorReading *reading)
         sensor_data_buffer.count++;
     }
 
-    return pthread_mutex_unlock(&sensor_data_buffer_mutex);
+    return sensor_data_unlock();
 }
 
 int sensor_data_buffer_get_recent(
@@ -113,7 +280,7 @@ int sensor_data_buffer_get_recent(
         return EINVAL;
     }
 
-    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+    int status = sensor_data_lock();
 
     if (status != 0)
     {
@@ -142,9 +309,9 @@ int sensor_data_buffer_get_recent(
         status = 0;
     }
 
-    int unlock_status = pthread_mutex_unlock(&sensor_data_buffer_mutex);
+    int unlock_status = sensor_data_unlock();
 
-    return status != 0 ? status : unlock_status;
+    return unlock_status != 0 ? unlock_status : status;
 }
 
 int sensor_data_buffer_get_count(unsigned int *count)
@@ -154,7 +321,7 @@ int sensor_data_buffer_get_count(unsigned int *count)
         return EINVAL;
     }
 
-    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+    int status = sensor_data_lock();
 
     if (status != 0)
     {
@@ -163,7 +330,7 @@ int sensor_data_buffer_get_count(unsigned int *count)
 
     *count = sensor_data_buffer.count;
 
-    return pthread_mutex_unlock(&sensor_data_buffer_mutex);
+    return sensor_data_unlock();
 }
 
 static void add_temperature_sample(
@@ -282,8 +449,15 @@ static int update_occupancy_debounce(
     return state->confirmed_occupancy;
 }
 
-static void apply_classroom_filters(SensorReading *reading)
+static int apply_classroom_filters(SensorReading *reading)
 {
+    int status = sensor_data_lock();
+
+    if (status != 0)
+    {
+        return status;
+    }
+
     int state_index =
         (reading->building_id - 1) * ROOMS_PER_BUILDING +
         (reading->room_id - 1);
@@ -363,6 +537,8 @@ static void apply_classroom_filters(SensorReading *reading)
         &state->occupancy_unchanged_count,
         &state->occupancy_stuck
     );
+
+    return sensor_data_unlock();
 }
 
 /* Generate a pseudo-random number without sharing rand() state */
@@ -374,18 +550,49 @@ static unsigned int sensor_random(unsigned int *seed)
 
 void sensor_module_init(void)
 {
+    if (sensor_module_initialized)
+    {
+        return;
+    }
+
+    int status = initialize_sensor_data_sync();
+
+    if (status != 0)
+    {
+        sensor_module_init_status = status;
+        fprintf(stderr, "Sensor data synchronization init failed: %d\n", status);
+        return;
+    }
+
     memset(classroom_filter_states, 0, sizeof(classroom_filter_states));
 
-    int buffer_status = sensor_data_buffer_init();
+    status = sensor_data_buffer_init();
 
-    if (buffer_status != 0)
+    if (status != 0)
     {
         fprintf(
             stderr,
             "Sensor data buffer initialization failed: %d\n",
-            buffer_status
+            status
         );
+        sensor_module_init_status = status;
+
+        int cleanup_status = destroy_sensor_data_sync();
+
+        if (cleanup_status != 0)
+        {
+            fprintf(
+                stderr,
+                "Sensor data mutex cleanup failed: %d\n",
+                cleanup_status
+            );
+        }
+
+        return;
     }
+
+    sensor_module_init_status = 0;
+    sensor_module_initialized = 1;
 
     printf("Sensor module initialized.\n");
     printf("Buildings: %d\n", TOTAL_BUILDINGS);
@@ -486,6 +693,17 @@ void *building_sensor_thread(void *arg)
 
     int building_id = thread_args->building_id;
 
+    if (sensor_module_init_status != 0)
+    {
+        fprintf(
+            stderr,
+            "[Building %d] Sensor module initialization failed: %d\n",
+            building_id,
+            sensor_module_init_status
+        );
+        return NULL;
+    }
+
     printf("[Building %d] Sensor thread started.\n", building_id);
 
     /* Create a private message channel for this thread */
@@ -583,6 +801,7 @@ void *building_sensor_thread(void *arg)
 
         if (pulse.code == SENSOR_TIMER_PULSE_CODE)
         {
+            int filter_status[ROOMS_PER_BUILDING];
             int buffer_status[ROOMS_PER_BUILDING];
 
             sensor_collect_building(
@@ -593,12 +812,25 @@ void *building_sensor_thread(void *arg)
 
             for (int room = 0; room < ROOMS_PER_BUILDING; room++)
             {
-                apply_classroom_filters(&readings[room]);
-                buffer_status[room] =
-                    sensor_data_buffer_insert(&readings[room]);
+                filter_status[room] =
+                    apply_classroom_filters(&readings[room]);
+                buffer_status[room] = filter_status[room] == 0
+                    ? sensor_data_buffer_insert(&readings[room])
+                    : 0;
             }
 
-            pthread_mutex_lock(&print_mutex);
+            int print_lock_status = pthread_mutex_lock(&print_mutex);
+
+            if (print_lock_status != 0)
+            {
+                fprintf(
+                    stderr,
+                    "[Building %d] Print mutex lock failed: %d\n",
+                    building_id,
+                    print_lock_status
+                );
+                continue;
+            }
 
             printf(
                 "\n[Building %d] Sensor readings collected.\n",
@@ -607,6 +839,17 @@ void *building_sensor_thread(void *arg)
 
             for (int room = 0; room < ROOMS_PER_BUILDING; room++)
             {
+                if (filter_status[room] != 0)
+                {
+                    fprintf(
+                        stderr,
+                        "[Building %d] Room %d: sensor filter update failed: %d\n",
+                        building_id,
+                        readings[room].room_id,
+                        filter_status[room]
+                    );
+                }
+
                 if (buffer_status[room] != 0)
                 {
                     fprintf(
@@ -640,7 +883,18 @@ void *building_sensor_thread(void *arg)
                 );
             }
 
-            pthread_mutex_unlock(&print_mutex);
+            int print_unlock_status = pthread_mutex_unlock(&print_mutex);
+
+            if (print_unlock_status != 0)
+            {
+                fprintf(
+                    stderr,
+                    "[Building %d] Print mutex unlock failed: %d\n",
+                    building_id,
+                    print_unlock_status
+                );
+                break;
+            }
         }
 
     }
