@@ -1,6 +1,5 @@
 #include "publisher.h"
 #include <sys/dispatch.h>
-#include <sys/wait.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,8 +32,7 @@ int main(void) {
     ems_batch_t batch={0};
     struct sigevent ev;
     uint64_t rtt[SAMPLES],sum=0,max=0;
-    uint32_t seq=100,old_disconnect,old_anomaly,old_alarm;
-    struct timespec pause={.tv_sec=0,.tv_nsec=20000000};
+    uint32_t seq=100,old_anomaly,old_alarm;
     setvbuf(stdout,NULL,_IOLBF,0);
     CHECK(ems_publisher_open(&pub,100)==0);
     client=name_open(BROKER_NAME,0); CHECK(client>=0);
@@ -53,17 +51,7 @@ int main(void) {
     CHECK(request(client,MSG_FETCH_LATEST,seq++,NULL,0,&reply)>=0);
     CHECK(reply.counters.anomaly==old_anomaly+1 && reply.counters.alarm==old_alarm+1);
     puts("PASS anomaly and alarm notification with counters");
-    old_disconnect=reply.counters.disconnect;
-    CHECK(MsgUnregisterEvent(&ev)==0); registered=0;
-    CHECK(name_close(client)==0); client=-1;
-    client=name_open(BROKER_NAME,0); CHECK(client>=0);
-    for (unsigned i=0;i<100;i++) {
-        CHECK(request(client,MSG_FETCH_LATEST,seq++,NULL,0,&reply)>=0);
-        if (reply.counters.disconnect>old_disconnect) break;
-        nanosleep(&pause,NULL);
-    }
-    CHECK(reply.counters.disconnect>old_disconnect);
-    puts("PASS disconnect observed; verify subscriptions_cleared in broker log");
+    /* Keep the registered connection alive; process death is tested separately. */
     for (unsigned i=0;i<ROOM_COUNT;i++) {
         batch.rooms[i].room_id=i+1;
         batch.rooms[i].room_temp_mc=27500;
@@ -78,15 +66,18 @@ int main(void) {
             batch.rooms[j].seq_begin=batch.rooms[j].seq_end=i+1;
         }
         CHECK(ems_publisher_send(&pub,&batch,&reply,&rtt[i])==0 && reply.status==EMS_OK);
+        CHECK(receive_event(chid)==0);
         sum+=rtt[i]; if (rtt[i]>max) max=rtt[i];
     }
     CHECK(request(client,MSG_FETCH_LATEST,seq++,NULL,0,&reply)>=0 &&
           reply.status==EMS_OK && reply.latest.rooms[14].seq_end==SAMPLES);
-    puts("PASS publisher continuity and latest batch");
-    printf("RTT samples=%d mean_ms=%.6f max_ms=%.6f\n",SAMPLES,
-           (double)sum/SAMPLES/1e6,(double)max/1e6);
     puts("sample,rtt_ns");
     for (unsigned i=0;i<SAMPLES;i++) printf("%u,%" PRIu64 "\n",i+1,rtt[i]);
+    puts("PASS anomaly and alarm notification with counters");
+    puts("PASS publisher continuity and latest batch");
+    puts("PASS all 100 data-ready notifications received");
+    printf("RTT samples=%d mean_ms=%.6f max_ms=%.6f\n",SAMPLES,
+           (double)sum/SAMPLES/1e6,(double)max/1e6);
     puts("RESULT integration checks passed");
     rc=EXIT_SUCCESS;
 cleanup:

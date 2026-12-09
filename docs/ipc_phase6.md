@@ -13,9 +13,9 @@ Use QNX SDP 8.0: make -B all. Stop the old broker and launch the newly built bro
 1. QNX: ipc_security_broker (keep running).
 2. QNX: ipc_test_client (8 expected cases).
 3. QNX: ipc_event_test (4 expected cases).
-4. QNX: ipc_integration_test (alert notifications/counters, connection close, 100 publisher RTT samples).
+4. QNX: ipc_integration_test (alert notifications/counters, 100 publisher RTT samples with active event subscription and 100 data-ready notifications).
 5. QNX: ipc_disconnect_test (registered child killed by SIGKILL, disconnect counter, telemetry continuity).
 6. Stop the broker gracefully using SIGTERM or Ctrl+C from its target terminal; check STOPPED and subscription cleanup logs. Debugger termination may not be graceful.
 Save console output, RTT CSV rows, and broker DISCONNECT subscriptions_cleared=1 evidence. Restart the broker before repeating the sequence, as test source sequences are intentionally increasing. The disconnect test verifies broker continuity only, not continued sensing/actuation in the complete system.
 ## Validation status
-QNX cross-build of all five targets succeeded on Windows with -Wall -Wextra on 2026-12-09. Prior prototype's 12 tests passed; the updated binaries have not yet been rerun on QNX. SSH target authentication failed; execute the tests through VS Code QNX Toolkit. No new measured RTT, deadline results, profiler traces or full-system test results are claimed. Actual full-system Run A/B/C measurements and group integration remain pending.
+QNX cross-build of all five targets succeeded on Windows with -Wall -Wextra on 2026-12-09. Phase 6 runtime screenshots on 2026-12-09 confirm broker startup, 8/8 basic tests, 4/4 event tests, alert notifications and counters, and all three forced-disconnect test checks. The first integration test failed at its same-process connection-close assertion before RTT sampling. The revised test keeps the subscription active, receives one pulse per batch, and leaves process-death testing to the dedicated disconnect test. Revised integration test runtime and broker-side subscription cleanup log remain pending. No measured RTT, deadline results, profiler traces or full-system results are claimed. Actual full-system Run A/B/C measurements and group integration remain pending.
