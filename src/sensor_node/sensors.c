@@ -23,6 +23,13 @@ static pthread_mutex_t print_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct
 {
+    SensorReading entries[SENSOR_RING_BUFFER_CAPACITY];
+    unsigned int write_position;
+    unsigned int count;
+} SensorDataBuffer;
+
+typedef struct
+{
     float indoor_samples[TEMPERATURE_HISTORY_SIZE];
     int indoor_sample_count;
     float outdoor_samples[TEMPERATURE_HISTORY_SIZE];
@@ -49,10 +56,115 @@ typedef struct
 } ClassroomFilterState;
 
 static ClassroomFilterState classroom_filter_states[TOTAL_CLASSROOMS];
+static SensorDataBuffer sensor_data_buffer;
+static pthread_mutex_t sensor_data_buffer_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 
 /* Message pulse code for timer notifications */
 #define SENSOR_TIMER_PULSE_CODE (_PULSE_CODE_MINAVAIL + 1)
+
+int sensor_data_buffer_init(void)
+{
+    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+
+    if (status != 0)
+    {
+        return status;
+    }
+
+    memset(&sensor_data_buffer, 0, sizeof(sensor_data_buffer));
+
+    return pthread_mutex_unlock(&sensor_data_buffer_mutex);
+}
+
+int sensor_data_buffer_insert(const SensorReading *reading)
+{
+    if (reading == NULL)
+    {
+        return EINVAL;
+    }
+
+    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+
+    if (status != 0)
+    {
+        return status;
+    }
+
+    sensor_data_buffer.entries[sensor_data_buffer.write_position] = *reading;
+    sensor_data_buffer.write_position =
+        (sensor_data_buffer.write_position + 1U) %
+        SENSOR_RING_BUFFER_CAPACITY;
+
+    if (sensor_data_buffer.count < SENSOR_RING_BUFFER_CAPACITY)
+    {
+        sensor_data_buffer.count++;
+    }
+
+    return pthread_mutex_unlock(&sensor_data_buffer_mutex);
+}
+
+int sensor_data_buffer_get_recent(
+    unsigned int recent_index,
+    SensorReading *reading)
+{
+    if (reading == NULL)
+    {
+        return EINVAL;
+    }
+
+    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+
+    if (status != 0)
+    {
+        return status;
+    }
+
+    if (sensor_data_buffer.count == 0U)
+    {
+        status = ENOENT;
+    }
+    else if (recent_index >= sensor_data_buffer.count)
+    {
+        status = ERANGE;
+    }
+    else
+    {
+        unsigned int newest_position =
+            (sensor_data_buffer.write_position +
+             SENSOR_RING_BUFFER_CAPACITY - 1U) %
+            SENSOR_RING_BUFFER_CAPACITY;
+        unsigned int position =
+            (newest_position + SENSOR_RING_BUFFER_CAPACITY - recent_index) %
+            SENSOR_RING_BUFFER_CAPACITY;
+
+        *reading = sensor_data_buffer.entries[position];
+        status = 0;
+    }
+
+    int unlock_status = pthread_mutex_unlock(&sensor_data_buffer_mutex);
+
+    return status != 0 ? status : unlock_status;
+}
+
+int sensor_data_buffer_get_count(unsigned int *count)
+{
+    if (count == NULL)
+    {
+        return EINVAL;
+    }
+
+    int status = pthread_mutex_lock(&sensor_data_buffer_mutex);
+
+    if (status != 0)
+    {
+        return status;
+    }
+
+    *count = sensor_data_buffer.count;
+
+    return pthread_mutex_unlock(&sensor_data_buffer_mutex);
+}
 
 static void add_temperature_sample(
     float value,
@@ -264,6 +376,17 @@ void sensor_module_init(void)
 {
     memset(classroom_filter_states, 0, sizeof(classroom_filter_states));
 
+    int buffer_status = sensor_data_buffer_init();
+
+    if (buffer_status != 0)
+    {
+        fprintf(
+            stderr,
+            "Sensor data buffer initialization failed: %d\n",
+            buffer_status
+        );
+    }
+
     printf("Sensor module initialized.\n");
     printf("Buildings: %d\n", TOTAL_BUILDINGS);
     printf("Classrooms: %d\n", TOTAL_CLASSROOMS);
@@ -460,6 +583,8 @@ void *building_sensor_thread(void *arg)
 
         if (pulse.code == SENSOR_TIMER_PULSE_CODE)
         {
+            int buffer_status[ROOMS_PER_BUILDING];
+
             sensor_collect_building(
                 building_id,
                 readings,
@@ -469,6 +594,8 @@ void *building_sensor_thread(void *arg)
             for (int room = 0; room < ROOMS_PER_BUILDING; room++)
             {
                 apply_classroom_filters(&readings[room]);
+                buffer_status[room] =
+                    sensor_data_buffer_insert(&readings[room]);
             }
 
             pthread_mutex_lock(&print_mutex);
@@ -480,6 +607,17 @@ void *building_sensor_thread(void *arg)
 
             for (int room = 0; room < ROOMS_PER_BUILDING; room++)
             {
+                if (buffer_status[room] != 0)
+                {
+                    fprintf(
+                        stderr,
+                        "[Building %d] Room %d: sensor buffer insert failed: %d\n",
+                        building_id,
+                        readings[room].room_id,
+                        buffer_status[room]
+                    );
+                }
+
                 printf(
                     "[Building %d] Room %d | Occupancy: %d "
                     "(confirmed: %d, stuck: %s) | "

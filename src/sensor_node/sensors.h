@@ -7,6 +7,7 @@
 #define TOTAL_CLASSROOMS 15
 
 #define SENSOR_INTERVAL_MS 100
+#define SENSOR_RING_BUFFER_CAPACITY 64U
 
 typedef struct
 {
@@ -25,6 +26,17 @@ typedef struct
     int occupancy_stuck;
 
 } SensorReading;
+
+/*
+ * Retrieval index 0 is newest; functions return 0 or an errno value.
+ */
+int sensor_data_buffer_init(void);
+int sensor_data_buffer_insert(const SensorReading *reading);
+int sensor_data_buffer_get_recent(
+    unsigned int recent_index,
+    SensorReading *reading
+);
+int sensor_data_buffer_get_count(unsigned int *count);
 
 typedef struct
 {
