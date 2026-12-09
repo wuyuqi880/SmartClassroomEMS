@@ -15,6 +15,14 @@ typedef struct
     int occupancy;
     float indoor_temperature;
     float outdoor_temperature;
+    int confirmed_occupancy;
+    float indoor_temperature_average;
+    float outdoor_temperature_average;
+    int indoor_temperature_valid;
+    int outdoor_temperature_valid;
+    int indoor_temperature_stuck;
+    int outdoor_temperature_stuck;
+    int occupancy_stuck;
 
 } SensorReading;
 

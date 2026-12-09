@@ -8,6 +8,7 @@
 #include <time.h>
 #include <signal.h>
 #include <errno.h>
+#include <string.h>
 
 #include <sys/siginfo.h>
 #include <sys/neutrino.h>
@@ -17,9 +18,240 @@
 
 static pthread_mutex_t print_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+#define TEMPERATURE_HISTORY_SIZE 3
+#define STUCK_SAMPLE_THRESHOLD 10U
+
+typedef struct
+{
+    float indoor_samples[TEMPERATURE_HISTORY_SIZE];
+    int indoor_sample_count;
+    float outdoor_samples[TEMPERATURE_HISTORY_SIZE];
+    int outdoor_sample_count;
+
+    int indoor_has_last;
+    float indoor_last;
+    unsigned int indoor_unchanged_count;
+    int indoor_stuck;
+
+    int outdoor_has_last;
+    float outdoor_last;
+    unsigned int outdoor_unchanged_count;
+    int outdoor_stuck;
+
+    int occupancy_initialized;
+    int confirmed_occupancy;
+    int occupancy_candidate;
+    unsigned int occupancy_candidate_count;
+    int occupancy_has_last;
+    int occupancy_last;
+    unsigned int occupancy_unchanged_count;
+    int occupancy_stuck;
+} ClassroomFilterState;
+
+static ClassroomFilterState classroom_filter_states[TOTAL_CLASSROOMS];
+
 
 /* Message pulse code for timer notifications */
 #define SENSOR_TIMER_PULSE_CODE (_PULSE_CODE_MINAVAIL + 1)
+
+static void add_temperature_sample(
+    float value,
+    float samples[TEMPERATURE_HISTORY_SIZE],
+    int *sample_count)
+{
+    if (*sample_count < TEMPERATURE_HISTORY_SIZE)
+    {
+        samples[*sample_count] = value;
+        (*sample_count)++;
+    }
+    else
+    {
+        samples[0] = samples[1];
+        samples[1] = samples[2];
+        samples[2] = value;
+    }
+}
+
+static float temperature_average(
+    const float samples[TEMPERATURE_HISTORY_SIZE],
+    int sample_count)
+{
+    float total = 0.0f;
+
+    for (int i = 0; i < sample_count; i++)
+    {
+        total += samples[i];
+    }
+
+    return sample_count > 0 ? total / (float)sample_count : 0.0f;
+}
+
+static int update_float_stuck_state(
+    float reading,
+    int *has_last,
+    float *last,
+    unsigned int *unchanged_count,
+    int *stuck)
+{
+    if (!*has_last || reading != *last)
+    {
+        *has_last = 1;
+        *last = reading;
+        *unchanged_count = 1U;
+        *stuck = 0;
+    }
+    else if (*unchanged_count < STUCK_SAMPLE_THRESHOLD)
+    {
+        (*unchanged_count)++;
+        *stuck = (*unchanged_count >= STUCK_SAMPLE_THRESHOLD);
+    }
+
+    return *stuck;
+}
+
+static int update_int_stuck_state(
+    int reading,
+    int *has_last,
+    int *last,
+    unsigned int *unchanged_count,
+    int *stuck)
+{
+    if (!*has_last || reading != *last)
+    {
+        *has_last = 1;
+        *last = reading;
+        *unchanged_count = 1U;
+        *stuck = 0;
+    }
+    else if (*unchanged_count < STUCK_SAMPLE_THRESHOLD)
+    {
+        (*unchanged_count)++;
+        *stuck = (*unchanged_count >= STUCK_SAMPLE_THRESHOLD);
+    }
+
+    return *stuck;
+}
+
+static int update_occupancy_debounce(
+    int reading,
+    ClassroomFilterState *state)
+{
+    if (!state->occupancy_initialized)
+    {
+        state->occupancy_initialized = 1;
+        state->confirmed_occupancy = reading;
+        state->occupancy_candidate = reading;
+        state->occupancy_candidate_count = 0U;
+    }
+    else if (reading == state->confirmed_occupancy)
+    {
+        state->occupancy_candidate = reading;
+        state->occupancy_candidate_count = 0U;
+    }
+    else
+    {
+        if (reading != state->occupancy_candidate)
+        {
+            state->occupancy_candidate = reading;
+            state->occupancy_candidate_count = 1U;
+        }
+        else
+        {
+            state->occupancy_candidate_count++;
+        }
+
+        if (state->occupancy_candidate_count >= 2U)
+        {
+            state->confirmed_occupancy = reading;
+            state->occupancy_candidate_count = 0U;
+        }
+    }
+
+    return state->confirmed_occupancy;
+}
+
+static void apply_classroom_filters(SensorReading *reading)
+{
+    int state_index =
+        (reading->building_id - 1) * ROOMS_PER_BUILDING +
+        (reading->room_id - 1);
+    ClassroomFilterState *state = &classroom_filter_states[state_index];
+
+    reading->indoor_temperature_valid =
+        reading->indoor_temperature >= 10.0f &&
+        reading->indoor_temperature <= 40.0f;
+    reading->outdoor_temperature_valid =
+        reading->outdoor_temperature >= -10.0f &&
+        reading->outdoor_temperature <= 50.0f;
+
+    if (reading->indoor_temperature_valid)
+    {
+        add_temperature_sample(
+            reading->indoor_temperature,
+            state->indoor_samples,
+            &state->indoor_sample_count
+        );
+    }
+
+    if (reading->outdoor_temperature_valid)
+    {
+        add_temperature_sample(
+            reading->outdoor_temperature,
+            state->outdoor_samples,
+            &state->outdoor_sample_count
+        );
+    }
+
+    reading->indoor_temperature_average = temperature_average(
+        state->indoor_samples,
+        state->indoor_sample_count
+    );
+    reading->outdoor_temperature_average = temperature_average(
+        state->outdoor_samples,
+        state->outdoor_sample_count
+    );
+
+    if (reading->indoor_temperature_valid)
+    {
+        reading->indoor_temperature_stuck = update_float_stuck_state(
+            reading->indoor_temperature,
+            &state->indoor_has_last,
+            &state->indoor_last,
+            &state->indoor_unchanged_count,
+            &state->indoor_stuck
+        );
+    }
+    else
+    {
+        reading->indoor_temperature_stuck = state->indoor_stuck;
+    }
+
+    if (reading->outdoor_temperature_valid)
+    {
+        reading->outdoor_temperature_stuck = update_float_stuck_state(
+            reading->outdoor_temperature,
+            &state->outdoor_has_last,
+            &state->outdoor_last,
+            &state->outdoor_unchanged_count,
+            &state->outdoor_stuck
+        );
+    }
+    else
+    {
+        reading->outdoor_temperature_stuck = state->outdoor_stuck;
+    }
+    reading->confirmed_occupancy = update_occupancy_debounce(
+        reading->occupancy,
+        state
+    );
+    reading->occupancy_stuck = update_int_stuck_state(
+        reading->occupancy,
+        &state->occupancy_has_last,
+        &state->occupancy_last,
+        &state->occupancy_unchanged_count,
+        &state->occupancy_stuck
+    );
+}
 
 /* Generate a pseudo-random number without sharing rand() state */
 static unsigned int sensor_random(unsigned int *seed)
@@ -30,6 +262,8 @@ static unsigned int sensor_random(unsigned int *seed)
 
 void sensor_module_init(void)
 {
+    memset(classroom_filter_states, 0, sizeof(classroom_filter_states));
+
     printf("Sensor module initialized.\n");
     printf("Buildings: %d\n", TOTAL_BUILDINGS);
     printf("Classrooms: %d\n", TOTAL_CLASSROOMS);
@@ -55,6 +289,19 @@ void sensor_collect_building(
 
         readings[room].outdoor_temperature =
             15.0f + (sensor_random(seed) % 231) / 10.0f;
+
+        readings[room].confirmed_occupancy = readings[room].occupancy;
+        readings[room].indoor_temperature_average = 0.0f;
+        readings[room].outdoor_temperature_average = 0.0f;
+        readings[room].indoor_temperature_valid =
+            readings[room].indoor_temperature >= 10.0f &&
+            readings[room].indoor_temperature <= 40.0f;
+        readings[room].outdoor_temperature_valid =
+            readings[room].outdoor_temperature >= -10.0f &&
+            readings[room].outdoor_temperature <= 50.0f;
+        readings[room].indoor_temperature_stuck = 0;
+        readings[room].outdoor_temperature_stuck = 0;
+        readings[room].occupancy_stuck = 0;
     }
 }
 
@@ -219,6 +466,11 @@ void *building_sensor_thread(void *arg)
                 &seed
             );
 
+            for (int room = 0; room < ROOMS_PER_BUILDING; room++)
+            {
+                apply_classroom_filters(&readings[room]);
+            }
+
             pthread_mutex_lock(&print_mutex);
 
             printf(
@@ -229,14 +481,24 @@ void *building_sensor_thread(void *arg)
             for (int room = 0; room < ROOMS_PER_BUILDING; room++)
             {
                 printf(
-                    "[Building %d] Room %d | Occupancy: %d | "
-                    "Indoor: %.1f C | Outdoor: %.1f C\n",
+                    "[Building %d] Room %d | Occupancy: %d "
+                    "(confirmed: %d, stuck: %s) | "
+                    "Indoor: %.1f C (avg: %.1f C, valid: %s, stuck: %s) | "
+                    "Outdoor: %.1f C (avg: %.1f C, valid: %s, stuck: %s)\n",
 
                     building_id,
                     readings[room].room_id,
                     readings[room].occupancy,
+                    readings[room].confirmed_occupancy,
+                    readings[room].occupancy_stuck ? "yes" : "no",
                     readings[room].indoor_temperature,
-                    readings[room].outdoor_temperature
+                    readings[room].indoor_temperature_average,
+                    readings[room].indoor_temperature_valid ? "yes" : "no",
+                    readings[room].indoor_temperature_stuck ? "yes" : "no",
+                    readings[room].outdoor_temperature,
+                    readings[room].outdoor_temperature_average,
+                    readings[room].outdoor_temperature_valid ? "yes" : "no",
+                    readings[room].outdoor_temperature_stuck ? "yes" : "no"
                 );
             }
 
