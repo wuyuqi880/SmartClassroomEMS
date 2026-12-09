@@ -2,6 +2,8 @@
 #ifndef SENSORS_H
 #define SENSORS_H
 
+#include <signal.h>
+
 #define TOTAL_BUILDINGS 3
 #define ROOMS_PER_BUILDING 5
 #define TOTAL_CLASSROOMS 15
@@ -55,11 +57,15 @@ int sensor_data_buffer_get_count(unsigned int *count);
 typedef struct
 {
     int building_id;
+    volatile sig_atomic_t *shutdown_requested;
 
 } BuildingThreadArgs;
 
-/* Repeated success is a no-op; cleanup failures prevent unsafe retries. */
-void sensor_module_init(void);
+/* Repeated successful initialization is a no-op. */
+int sensor_module_init(void);
+
+/* Call after all building sensor threads have joined. */
+int sensor_module_shutdown(void);
 
 /* Collect readings for all classrooms */
 void sensor_collect_all(

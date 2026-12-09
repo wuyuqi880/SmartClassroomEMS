@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <errno.h>
 #include <string.h>
+#include <stdint.h>
 
 #include <sys/siginfo.h>
 #include <sys/neutrino.h>
@@ -25,6 +26,11 @@ static int sensor_sync_init_status = EAGAIN;
 static int sensor_sync_cleanup_status;
 static int sensor_module_init_status = EAGAIN;
 static int sensor_module_initialized;
+static int anomaly_channel_id = -1;
+static int anomaly_connection_id = -1;
+static pthread_t anomaly_monitor_thread;
+static int anomaly_monitor_started;
+static int anomaly_monitor_status;
 
 #define TEMPERATURE_HISTORY_SIZE 3
 #define STUCK_SAMPLE_THRESHOLD 10U
@@ -47,11 +53,13 @@ typedef struct
     float indoor_last;
     unsigned int indoor_unchanged_count;
     int indoor_stuck;
+    int indoor_invalid_active;
 
     int outdoor_has_last;
     float outdoor_last;
     unsigned int outdoor_unchanged_count;
     int outdoor_stuck;
+    int outdoor_invalid_active;
 
     int occupancy_initialized;
     int confirmed_occupancy;
@@ -69,6 +77,144 @@ static SensorDataBuffer sensor_data_buffer;
 
 /* Message pulse code for timer notifications */
 #define SENSOR_TIMER_PULSE_CODE (_PULSE_CODE_MINAVAIL + 1)
+#define SENSOR_ANOMALY_INVALID_INDOOR_PULSE_CODE (_PULSE_CODE_MINAVAIL + 2)
+#define SENSOR_ANOMALY_INVALID_OUTDOOR_PULSE_CODE (_PULSE_CODE_MINAVAIL + 3)
+#define SENSOR_ANOMALY_STUCK_INDOOR_PULSE_CODE (_PULSE_CODE_MINAVAIL + 4)
+#define SENSOR_ANOMALY_STUCK_OUTDOOR_PULSE_CODE (_PULSE_CODE_MINAVAIL + 5)
+#define SENSOR_ANOMALY_STOP_PULSE_CODE (_PULSE_CODE_MINAVAIL + 6)
+
+#define SENSOR_ANOMALY_INVALID_INDOOR_FLAG (1U << 0)
+#define SENSOR_ANOMALY_INVALID_OUTDOOR_FLAG (1U << 1)
+#define SENSOR_ANOMALY_STUCK_INDOOR_FLAG (1U << 2)
+#define SENSOR_ANOMALY_STUCK_OUTDOOR_FLAG (1U << 3)
+
+/* Encode building in bits 8-15 and room in bits 0-7 of the pulse value. */
+#define SENSOR_ANOMALY_PAYLOAD_ROOM_SHIFT 8U
+#define SENSOR_ANOMALY_PAYLOAD_FIELD_MASK 0xFFU
+
+typedef struct
+{
+    unsigned int flag;
+    int pulse_code;
+    const char *description;
+} SensorAnomalyPulse;
+
+static const SensorAnomalyPulse sensor_anomaly_pulses[] = {
+    {
+        SENSOR_ANOMALY_INVALID_INDOOR_FLAG,
+        SENSOR_ANOMALY_INVALID_INDOOR_PULSE_CODE,
+        "Invalid indoor temperature"
+    },
+    {
+        SENSOR_ANOMALY_INVALID_OUTDOOR_FLAG,
+        SENSOR_ANOMALY_INVALID_OUTDOOR_PULSE_CODE,
+        "Invalid outdoor temperature"
+    },
+    {
+        SENSOR_ANOMALY_STUCK_INDOOR_FLAG,
+        SENSOR_ANOMALY_STUCK_INDOOR_PULSE_CODE,
+        "Stuck indoor temperature sensor"
+    },
+    {
+        SENSOR_ANOMALY_STUCK_OUTDOOR_FLAG,
+        SENSOR_ANOMALY_STUCK_OUTDOOR_PULSE_CODE,
+        "Stuck outdoor temperature sensor"
+    }
+};
+
+static void report_sensor_error(const char *operation, int error_status)
+{
+    int lock_status = pthread_mutex_lock(&print_mutex);
+
+    if (lock_status != 0)
+    {
+        fprintf(
+            stderr,
+            "%s failed: %d (print mutex lock failed: %d)\n",
+            operation,
+            error_status,
+            lock_status
+        );
+        return;
+    }
+
+    fprintf(stderr, "%s failed: %d\n", operation, error_status);
+
+    int unlock_status = pthread_mutex_unlock(&print_mutex);
+
+    if (unlock_status != 0)
+    {
+        fprintf(stderr, "Print mutex unlock failed while reporting an error: %d\n",
+                unlock_status);
+    }
+}
+
+static void print_sensor_anomaly(
+    const char *description,
+    int building_id,
+    int room_id)
+{
+    int lock_status = pthread_mutex_lock(&print_mutex);
+
+    if (lock_status != 0)
+    {
+        fprintf(
+            stderr,
+            "Print mutex lock failed: %d; [Anomaly] %s | Building %d | Room %d\n",
+            lock_status,
+            description,
+            building_id,
+            room_id
+        );
+        return;
+    }
+
+    printf(
+        "[Anomaly] %s | Building %d | Room %d\n",
+        description,
+        building_id,
+        room_id
+    );
+
+    int unlock_status = pthread_mutex_unlock(&print_mutex);
+
+    if (unlock_status != 0)
+    {
+        fprintf(stderr, "Print mutex unlock failed after anomaly output: %d\n",
+                unlock_status);
+    }
+}
+
+static void print_building_lifecycle(int building_id, const char *message)
+{
+    int lock_status = pthread_mutex_lock(&print_mutex);
+
+    if (lock_status != 0)
+    {
+        fprintf(
+            stderr,
+            "[Building %d] Print mutex lock failed: %d; %s\n",
+            building_id,
+            lock_status,
+            message
+        );
+        return;
+    }
+
+    printf("[Building %d] %s\n", building_id, message);
+
+    int unlock_status = pthread_mutex_unlock(&print_mutex);
+
+    if (unlock_status != 0)
+    {
+        fprintf(
+            stderr,
+            "[Building %d] Print mutex unlock failed: %d\n",
+            building_id,
+            unlock_status
+        );
+    }
+}
 
 static int initialize_sensor_data_sync(void)
 {
@@ -449,8 +595,17 @@ static int update_occupancy_debounce(
     return state->confirmed_occupancy;
 }
 
-static int apply_classroom_filters(SensorReading *reading)
+static int apply_classroom_filters(
+    SensorReading *reading,
+    unsigned int *anomaly_flags)
 {
+    if (reading == NULL || anomaly_flags == NULL)
+    {
+        return EINVAL;
+    }
+
+    *anomaly_flags = 0U;
+
     int status = sensor_data_lock();
 
     if (status != 0)
@@ -470,6 +625,22 @@ static int apply_classroom_filters(SensorReading *reading)
         reading->outdoor_temperature >= -10.0f &&
         reading->outdoor_temperature <= 50.0f;
 
+    int was_indoor_stuck = state->indoor_stuck;
+
+    if (reading->indoor_temperature_valid)
+    {
+        state->indoor_invalid_active = 0;
+    }
+    else
+    {
+        if (!state->indoor_invalid_active)
+        {
+            *anomaly_flags |= SENSOR_ANOMALY_INVALID_INDOOR_FLAG;
+        }
+
+        state->indoor_invalid_active = 1;
+    }
+
     if (reading->indoor_temperature_valid)
     {
         add_temperature_sample(
@@ -477,6 +648,22 @@ static int apply_classroom_filters(SensorReading *reading)
             state->indoor_samples,
             &state->indoor_sample_count
         );
+    }
+
+    int was_outdoor_stuck = state->outdoor_stuck;
+
+    if (reading->outdoor_temperature_valid)
+    {
+        state->outdoor_invalid_active = 0;
+    }
+    else
+    {
+        if (!state->outdoor_invalid_active)
+        {
+            *anomaly_flags |= SENSOR_ANOMALY_INVALID_OUTDOOR_FLAG;
+        }
+
+        state->outdoor_invalid_active = 1;
     }
 
     if (reading->outdoor_temperature_valid)
@@ -506,6 +693,11 @@ static int apply_classroom_filters(SensorReading *reading)
             &state->indoor_unchanged_count,
             &state->indoor_stuck
         );
+
+        if (!was_indoor_stuck && state->indoor_stuck)
+        {
+            *anomaly_flags |= SENSOR_ANOMALY_STUCK_INDOOR_FLAG;
+        }
     }
     else
     {
@@ -521,6 +713,11 @@ static int apply_classroom_filters(SensorReading *reading)
             &state->outdoor_unchanged_count,
             &state->outdoor_stuck
         );
+
+        if (!was_outdoor_stuck && state->outdoor_stuck)
+        {
+            *anomaly_flags |= SENSOR_ANOMALY_STUCK_OUTDOOR_FLAG;
+        }
     }
     else
     {
@@ -548,11 +745,368 @@ static unsigned int sensor_random(unsigned int *seed)
     return (*seed / 65536U) % 32768U;
 }
 
-void sensor_module_init(void)
+static int encode_anomaly_payload(
+    int building_id,
+    int room_id,
+    int *payload)
+{
+    if (payload == NULL ||
+        building_id < 1 || building_id > TOTAL_BUILDINGS ||
+        room_id < 1 || room_id > ROOMS_PER_BUILDING)
+    {
+        return EINVAL;
+    }
+
+    uint32_t encoded =
+        ((uint32_t)building_id << SENSOR_ANOMALY_PAYLOAD_ROOM_SHIFT) |
+        (uint32_t)room_id;
+
+    *payload = (int)encoded;
+    return 0;
+}
+
+static int decode_anomaly_payload(
+    int payload,
+    int *building_id,
+    int *room_id)
+{
+    if (payload < 0 || building_id == NULL || room_id == NULL)
+    {
+        return EINVAL;
+    }
+
+    uint32_t encoded = (uint32_t)payload;
+    unsigned int decoded_building =
+        (encoded >> SENSOR_ANOMALY_PAYLOAD_ROOM_SHIFT) &
+        SENSOR_ANOMALY_PAYLOAD_FIELD_MASK;
+    unsigned int decoded_room =
+        encoded & SENSOR_ANOMALY_PAYLOAD_FIELD_MASK;
+
+    if (decoded_building < 1U || decoded_building > TOTAL_BUILDINGS ||
+        decoded_room < 1U || decoded_room > ROOMS_PER_BUILDING)
+    {
+        return EINVAL;
+    }
+
+    *building_id = (int)decoded_building;
+    *room_id = (int)decoded_room;
+    return 0;
+}
+
+static void send_anomaly_pulses(
+    const SensorReading *reading,
+    unsigned int anomaly_flags)
+{
+    if (anomaly_flags == 0U)
+    {
+        return;
+    }
+
+    int payload;
+    int status = encode_anomaly_payload(
+        reading->building_id,
+        reading->room_id,
+        &payload
+    );
+
+    if (status != 0)
+    {
+        report_sensor_error("Anomaly pulse payload encoding", status);
+        return;
+    }
+
+    if (anomaly_connection_id == -1)
+    {
+        report_sensor_error("Anomaly pulse connection is unavailable", EBADF);
+        return;
+    }
+
+    for (int i = 0; i < 4; i++)
+    {
+        if ((anomaly_flags & sensor_anomaly_pulses[i].flag) == 0U)
+        {
+            continue;
+        }
+
+        if (MsgSendPulse(
+                anomaly_connection_id,
+                0,
+                sensor_anomaly_pulses[i].pulse_code,
+                payload
+            ) == -1)
+        {
+            int error_status = errno;
+            char operation[128];
+
+            snprintf(
+                operation,
+                sizeof(operation),
+                "MsgSendPulse (%s, building %d, room %d)",
+                sensor_anomaly_pulses[i].description,
+                reading->building_id,
+                reading->room_id
+            );
+            report_sensor_error(operation, error_status);
+        }
+    }
+}
+
+static void *anomaly_monitor_main(void *arg)
+{
+    (void)arg;
+
+    while (1)
+    {
+        struct _pulse pulse;
+        int received = MsgReceivePulse(
+            anomaly_channel_id,
+            &pulse,
+            sizeof(pulse),
+            NULL
+        );
+
+        if (received == -1)
+        {
+            int error_status = errno;
+
+            if (error_status == EINTR)
+            {
+                continue;
+            }
+
+            anomaly_monitor_status = error_status;
+            report_sensor_error(
+                "Anomaly monitor MsgReceivePulse",
+                error_status
+            );
+            break;
+        }
+
+        if (pulse.code == SENSOR_ANOMALY_STOP_PULSE_CODE)
+        {
+            break;
+        }
+
+        const SensorAnomalyPulse *anomaly = NULL;
+
+        for (int i = 0; i < 4; i++)
+        {
+            if (pulse.code == sensor_anomaly_pulses[i].pulse_code)
+            {
+                anomaly = &sensor_anomaly_pulses[i];
+                break;
+            }
+        }
+
+        if (anomaly == NULL)
+        {
+            report_sensor_error("Unknown anomaly pulse code", pulse.code);
+            continue;
+        }
+
+        int building_id;
+        int room_id;
+        int status = decode_anomaly_payload(
+            pulse.value.sival_int,
+            &building_id,
+            &room_id
+        );
+
+        if (status != 0)
+        {
+            report_sensor_error("Invalid anomaly pulse payload", status);
+            continue;
+        }
+
+        print_sensor_anomaly(anomaly->description, building_id, room_id);
+    }
+
+    return NULL;
+}
+
+static int cleanup_anomaly_resources(void)
+{
+    int first_error = 0;
+
+    if (anomaly_connection_id != -1)
+    {
+        if (ConnectDetach(anomaly_connection_id) == -1)
+        {
+            int error_status = errno;
+            report_sensor_error("ConnectDetach anomaly monitor", error_status);
+            first_error = error_status;
+        }
+        else
+        {
+            anomaly_connection_id = -1;
+        }
+    }
+
+    if (anomaly_channel_id != -1)
+    {
+        if (ChannelDestroy(anomaly_channel_id) == -1)
+        {
+            int error_status = errno;
+            report_sensor_error("ChannelDestroy anomaly monitor", error_status);
+
+            if (first_error == 0)
+            {
+                first_error = error_status;
+            }
+        }
+        else
+        {
+            anomaly_channel_id = -1;
+
+            /* Destroying the channel also closes any connection left attached. */
+            anomaly_connection_id = -1;
+        }
+    }
+
+    return first_error;
+}
+
+static int start_anomaly_monitor(void)
+{
+    if (anomaly_monitor_started)
+    {
+        return 0;
+    }
+
+    if (anomaly_channel_id != -1 || anomaly_connection_id != -1)
+    {
+        return EBUSY;
+    }
+
+    anomaly_channel_id = ChannelCreate(0);
+
+    if (anomaly_channel_id == -1)
+    {
+        int error_status = errno;
+        report_sensor_error("ChannelCreate anomaly monitor", error_status);
+        return error_status;
+    }
+
+    anomaly_connection_id = ConnectAttach(
+        ND_LOCAL_NODE,
+        0,
+        anomaly_channel_id,
+        _NTO_SIDE_CHANNEL,
+        0
+    );
+
+    if (anomaly_connection_id == -1)
+    {
+        int error_status = errno;
+        report_sensor_error("ConnectAttach anomaly monitor", error_status);
+        return error_status;
+    }
+
+    anomaly_monitor_status = 0;
+
+    int status = pthread_create(
+        &anomaly_monitor_thread,
+        NULL,
+        anomaly_monitor_main,
+        NULL
+    );
+
+    if (status != 0)
+    {
+        report_sensor_error("pthread_create anomaly monitor", status);
+        return status;
+    }
+
+    anomaly_monitor_started = 1;
+    return 0;
+}
+
+static int stop_anomaly_monitor(void)
+{
+    int first_error = 0;
+
+    if (anomaly_monitor_started)
+    {
+        int send_status = anomaly_connection_id == -1
+            ? -1
+            : MsgSendPulse(
+                anomaly_connection_id,
+                0,
+                SENSOR_ANOMALY_STOP_PULSE_CODE,
+                0
+            );
+
+        if (send_status == -1)
+        {
+            int error_status =
+                anomaly_connection_id == -1 ? EBADF : errno;
+            report_sensor_error("MsgSendPulse anomaly monitor stop", error_status);
+            first_error = error_status;
+
+            if (anomaly_connection_id != -1)
+            {
+                if (ConnectDetach(anomaly_connection_id) == -1)
+                {
+                    error_status = errno;
+                    report_sensor_error(
+                        "ConnectDetach anomaly monitor during shutdown",
+                        error_status
+                    );
+                }
+                else
+                {
+                    anomaly_connection_id = -1;
+                }
+            }
+
+            if (anomaly_channel_id != -1)
+            {
+                if (ChannelDestroy(anomaly_channel_id) == -1)
+                {
+                    error_status = errno;
+                    report_sensor_error(
+                        "ChannelDestroy anomaly monitor during shutdown",
+                        error_status
+                    );
+                    return first_error;
+                }
+
+                anomaly_channel_id = -1;
+                anomaly_connection_id = -1;
+            }
+        }
+
+        int join_status = pthread_join(anomaly_monitor_thread, NULL);
+
+        if (join_status != 0)
+        {
+            report_sensor_error("pthread_join anomaly monitor", join_status);
+            return first_error != 0 ? first_error : join_status;
+        }
+
+        anomaly_monitor_started = 0;
+
+        if (anomaly_monitor_status != 0 && first_error == 0)
+        {
+            first_error = anomaly_monitor_status;
+        }
+    }
+
+    int cleanup_status = cleanup_anomaly_resources();
+
+    if (cleanup_status != 0 && first_error == 0)
+    {
+        first_error = cleanup_status;
+    }
+
+    return first_error;
+}
+
+int sensor_module_init(void)
 {
     if (sensor_module_initialized)
     {
-        return;
+        return 0;
     }
 
     int status = initialize_sensor_data_sync();
@@ -560,8 +1114,8 @@ void sensor_module_init(void)
     if (status != 0)
     {
         sensor_module_init_status = status;
-        fprintf(stderr, "Sensor data synchronization init failed: %d\n", status);
-        return;
+        report_sensor_error("Sensor data synchronization init", status);
+        return status;
     }
 
     memset(classroom_filter_states, 0, sizeof(classroom_filter_states));
@@ -588,7 +1142,36 @@ void sensor_module_init(void)
             );
         }
 
-        return;
+        return status;
+    }
+
+    status = start_anomaly_monitor();
+
+    if (status != 0)
+    {
+        sensor_module_init_status = status;
+
+        int notification_cleanup_status = stop_anomaly_monitor();
+
+        if (notification_cleanup_status != 0)
+        {
+            report_sensor_error(
+                "Anomaly notification cleanup",
+                notification_cleanup_status
+            );
+        }
+
+        int synchronization_cleanup_status = destroy_sensor_data_sync();
+
+        if (synchronization_cleanup_status != 0)
+        {
+            report_sensor_error(
+                "Sensor data mutex cleanup",
+                synchronization_cleanup_status
+            );
+        }
+
+        return status;
     }
 
     sensor_module_init_status = 0;
@@ -598,6 +1181,32 @@ void sensor_module_init(void)
     printf("Buildings: %d\n", TOTAL_BUILDINGS);
     printf("Classrooms: %d\n", TOTAL_CLASSROOMS);
     printf("Sensor interval: %d ms\n", SENSOR_INTERVAL_MS);
+
+    return 0;
+}
+
+int sensor_module_shutdown(void)
+{
+    int status = stop_anomaly_monitor();
+
+    int sync_status = destroy_sensor_data_sync();
+
+    if (sync_status != 0)
+    {
+        report_sensor_error("Sensor data mutex shutdown", sync_status);
+        if (status == 0)
+        {
+            status = sync_status;
+        }
+    }
+
+    if (status == 0)
+    {
+        sensor_module_initialized = 0;
+        sensor_module_init_status = EAGAIN;
+    }
+
+    return status;
 }
 
 /* Collect readings for one building */
@@ -688,30 +1297,47 @@ void sensor_display_readings(
 /* One independent sensor thread per building */
 void *building_sensor_thread(void *arg)
 {
+    if (arg == NULL)
+    {
+        report_sensor_error("Building sensor thread argument", EINVAL);
+        return NULL;
+    }
+
     BuildingThreadArgs *thread_args =
         (BuildingThreadArgs *)arg;
 
     int building_id = thread_args->building_id;
+    volatile sig_atomic_t *shutdown_requested =
+        thread_args->shutdown_requested;
 
-    if (sensor_module_init_status != 0)
+    if (shutdown_requested == NULL)
     {
-        fprintf(
-            stderr,
-            "[Building %d] Sensor module initialization failed: %d\n",
-            building_id,
-            sensor_module_init_status
-        );
+        report_sensor_error("Building sensor shutdown flag", EINVAL);
         return NULL;
     }
 
-    printf("[Building %d] Sensor thread started.\n", building_id);
+    if (sensor_module_init_status != 0)
+    {
+        char operation[96];
+        snprintf(
+            operation,
+            sizeof(operation),
+            "Building %d sensor module initialization",
+            building_id
+        );
+        report_sensor_error(operation, sensor_module_init_status);
+        return NULL;
+    }
+
+    print_building_lifecycle(building_id, "Sensor thread started.");
 
     /* Create a private message channel for this thread */
     int chid = ChannelCreate(0);
 
     if (chid == -1)
     {
-        perror("ChannelCreate failed");
+        int error_status = errno;
+        report_sensor_error("ChannelCreate building sensor", error_status);
         return NULL;
     }
 
@@ -726,8 +1352,17 @@ void *building_sensor_thread(void *arg)
 
     if (coid == -1)
     {
-        perror("ConnectAttach failed");
-        ChannelDestroy(chid);
+        int error_status = errno;
+        report_sensor_error("ConnectAttach building sensor", error_status);
+
+        if (ChannelDestroy(chid) == -1)
+        {
+            report_sensor_error(
+                "ChannelDestroy after building ConnectAttach failure",
+                errno
+            );
+        }
+
         return NULL;
     }
 
@@ -746,9 +1381,19 @@ void *building_sensor_thread(void *arg)
 
     if (timer_create(CLOCK_MONOTONIC, &event, &timer_id) == -1)
     {
-        perror("timer_create failed");
-        ConnectDetach(coid);
-        ChannelDestroy(chid);
+        int error_status = errno;
+        report_sensor_error("timer_create building sensor", error_status);
+
+        if (ConnectDetach(coid) == -1)
+        {
+            report_sensor_error("ConnectDetach after timer_create failure", errno);
+        }
+
+        if (ChannelDestroy(chid) == -1)
+        {
+            report_sensor_error("ChannelDestroy after timer_create failure", errno);
+        }
+
         return NULL;
     }
 
@@ -763,10 +1408,24 @@ void *building_sensor_thread(void *arg)
 
     if (timer_settime(timer_id, 0, &timer_spec, NULL) == -1)
     {
-        perror("timer_settime failed");
-        timer_delete(timer_id);
-        ConnectDetach(coid);
-        ChannelDestroy(chid);
+        int error_status = errno;
+        report_sensor_error("timer_settime building sensor", error_status);
+
+        if (timer_delete(timer_id) == -1)
+        {
+            report_sensor_error("timer_delete after timer_settime failure", errno);
+        }
+
+        if (ConnectDetach(coid) == -1)
+        {
+            report_sensor_error("ConnectDetach after timer_settime failure", errno);
+        }
+
+        if (ChannelDestroy(chid) == -1)
+        {
+            report_sensor_error("ChannelDestroy after timer_settime failure", errno);
+        }
+
         return NULL;
     }
 
@@ -775,11 +1434,17 @@ void *building_sensor_thread(void *arg)
 
     SensorReading readings[ROOMS_PER_BUILDING];
 
-    printf("[Building %d] Timer started: %d ms interval.\n",
-           building_id, SENSOR_INTERVAL_MS);
+    char timer_message[64];
+    snprintf(
+        timer_message,
+        sizeof(timer_message),
+        "Timer started: %d ms interval.",
+        SENSOR_INTERVAL_MS
+    );
+    print_building_lifecycle(building_id, timer_message);
 
     /* Wait for timer pulses and collect readings */
-    while (1)
+    while (!*shutdown_requested)
     {
         struct _pulse pulse;
 
@@ -793,14 +1458,27 @@ void *building_sensor_thread(void *arg)
         if (received == -1)
         {
             if (errno == EINTR)
-                continue;
+            {
+                if (*shutdown_requested)
+                {
+                    break;
+                }
 
-            perror("MsgReceivePulse failed");
+                continue;
+            }
+
+            report_sensor_error("MsgReceivePulse building sensor", errno);
+            break;
+        }
+
+        if (*shutdown_requested)
+        {
             break;
         }
 
         if (pulse.code == SENSOR_TIMER_PULSE_CODE)
         {
+            unsigned int anomaly_flags[ROOMS_PER_BUILDING] = {0U};
             int filter_status[ROOMS_PER_BUILDING];
             int buffer_status[ROOMS_PER_BUILDING];
 
@@ -813,10 +1491,18 @@ void *building_sensor_thread(void *arg)
             for (int room = 0; room < ROOMS_PER_BUILDING; room++)
             {
                 filter_status[room] =
-                    apply_classroom_filters(&readings[room]);
-                buffer_status[room] = filter_status[room] == 0
-                    ? sensor_data_buffer_insert(&readings[room])
-                    : 0;
+                    apply_classroom_filters(&readings[room], &anomaly_flags[room]);
+
+                if (filter_status[room] == 0)
+                {
+                    send_anomaly_pulses(&readings[room], anomaly_flags[room]);
+                    buffer_status[room] =
+                        sensor_data_buffer_insert(&readings[room]);
+                }
+                else
+                {
+                    buffer_status[room] = 0;
+                }
             }
 
             int print_lock_status = pthread_mutex_lock(&print_mutex);
@@ -900,9 +1586,20 @@ void *building_sensor_thread(void *arg)
     }
 
     /* Clean up resources if the receive loop exits */
-    timer_delete(timer_id);
-    ConnectDetach(coid);
-    ChannelDestroy(chid);
+    if (timer_delete(timer_id) == -1)
+    {
+        report_sensor_error("timer_delete building sensor", errno);
+    }
+
+    if (ConnectDetach(coid) == -1)
+    {
+        report_sensor_error("ConnectDetach building sensor", errno);
+    }
+
+    if (ChannelDestroy(chid) == -1)
+    {
+        report_sensor_error("ChannelDestroy building sensor", errno);
+    }
 
     return NULL;
 }
