@@ -33,6 +33,18 @@
       "qnxtarget": "default",
       "upload": true,
       "stopAtEntry": false
+    },
+    {
+      "type": "qnx-gdb",
+      "request": "launch",
+      "name": "QNX: SmartClassroomEMS",
+      "gdb": "gdb",
+      "program": "${command:qnx.autodetectBinary}",
+      "remotePath": "SmartClassroomEMS",
+      "qnxtarget": "default",
+      "upload": true,
+      "stopAtEntry": true,
+      "preLaunchTask": "${defaultBuildTask}"
     }
   ]
 }
