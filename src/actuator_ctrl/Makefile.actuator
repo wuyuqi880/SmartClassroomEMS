@@ -1,0 +1,10 @@
+# Member 2 build. Run from src/actuator_ctrl:  make -f Makefile.actuator
+CC = qcc -Vgcc_ntox86_64
+CFLAGS = -std=gnu11 -Wall -Wextra -g -O0 -I../../include
+OUT = ../../build/x86_64-debug
+all: $(OUT)/actuator_demo
+$(OUT)/actuator_demo: actuator_demo.c actuator.c watchdog.c actuator.h
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ actuator_demo.c actuator.c watchdog.c
+clean:
+	rm -f $(OUT)/actuator_demo
