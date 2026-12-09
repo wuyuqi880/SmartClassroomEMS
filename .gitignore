@@ -1,0 +1,29 @@
+# Build outputs and local SDK/VM files
+build/
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.d
+*.kev
+*.vmx
+*.vmdk
+*.vmem
+*.vmsn
+*.nvram
+*.lck
+*.lic
+*.license
+.env
+.env.*
+*.pem
+*.key
+# Local IDE configuration; keep portable launch configuration
+.vscode/*
+!.vscode/launch.json
+# Local backup containing prior compiled binaries
+results/phase4_snapshot/
+# Local system files
+Thumbs.db
+.DS_Store

@@ -1,0 +1,22 @@
+2026-12-09 — QNX virtual target — observations transcribed from the three supplied screenshots (not raw exported logs).
+[broker] WORKER 1 READY
+[broker] READY name=ubic_broker chid=1 workers=2 mutex=PTHREAD_PRIO_INHERIT
+[broker] WORKER 2 READY
+
+PASS valid batch actual=OK expected=OK
+PASS wrong token actual=BAD_TOKEN expected=BAD_TOKEN
+PASS wrong CRC actual=BAD_CRC expected=BAD_CRC
+PASS replay actual=REPLAY expected=REPLAY
+PASS bad policy actual=BAD_POLICY expected=BAD_POLICY
+PASS bad size actual=BAD_SIZE expected=BAD_SIZE
+PASS unknown source actual=BAD_SOURCE expected=BAD_SOURCE
+PASS fetch latest actual=OK expected=OK
+RESULT 8/8 passed
+
+PASS secure event registration
+PASS telemetry publication
+PASS async pulse code=2 value=42
+PASS latest telemetry after pulse
+RESULT 4/4 passed
+
+Total 12/12 functional cases passed in this run. Two workers initialized; actual concurrency stress, priority inheritance timing and disconnect subscription cleanup not yet verified. Synthetic test clients used, not integrated teammate modules.
