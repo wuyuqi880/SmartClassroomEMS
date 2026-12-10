@@ -17,3 +17,6 @@ Development note: event registration uses MsgRegisterEvent on the client, MsgVer
 
 ## Team collaboration
 See [team workflow](docs/team_workflow.md) for branch assignments and [integration handoff](docs/integration_handoff.md) for the proposed shared protocol. Other modules are placeholders pending member implementation.
+
+## Member 3 — Phase 6
+Alert forwarding, publisher interface with monotonic IPC round-trip timing, explicit broker worker scheduling and graceful shutdown, integration and forced-disconnect test programs are implemented. See [Phase 6 integration and test plan](docs/ipc_phase6.md). All five targets cross-compiled successfully; new runtime tests and full-system timing verification are pending. Earlier 12/12 tests refer to the previous prototype version.
