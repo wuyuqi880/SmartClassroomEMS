@@ -1,43 +1,62 @@
 #ifndef EMS_ACTUATOR_H
 #define EMS_ACTUATOR_H
-/* Member 2: hard real-time actuator thread and watchdog.
- * Both run inside the sensor/actuator process (process 1). The sensor side
- * calls actuator_post_breach(); everything else is internal. */
+/* Member 2: hard real-time actuator thread (tau1) and watchdog (tau2).
+ * Values follow Table 6 of the report. Both threads live in Process 1. */
 #include <stdint.h>
 #include <pthread.h>
+#include "config.h"                  /* ROOM_COUNT */
 
-#define ACT_PRIO 50                 /* highest SCHED_FIFO priority in the system */
-#define WD_PRIO 45                  /* watchdog: above sensor, below actuator    */
-#define ACT_PERIOD_MS 50            /* actuator heartbeat wake-up                */
-#define WD_PERIOD_MS 50             /* watchdog check period                     */
-#define WD_TIMEOUT_MS 150           /* heartbeat older than this = alarm         */
-#define ACT_DEADLINE_NS 20000000ULL /* relative deadline D = 20 ms               */
-#define TEMP_LIMIT_MC 28000         /* breach threshold, milli-degrees Celsius   */
-#define ACT_LOG_MAX 2048
+#define ACT_PRIO         50          /* tau1, Table 6 */
+#define WD_PRIO          45          /* tau2, Table 6 */
+#define WD_PERIOD_MS     50          /* tau2 period, FR6 */
+#define ACT_DEADLINE_NS  20000000ULL /* D1 = 20 ms, FR5 */
+#define TEMP_LIMIT_MC    24000       /* AC on above 24 C, rule from Sulistiawati et al. */
+#define ACT_LOG_MAX      4096
+#define WD_LOG_MAX       4096
 
-typedef struct
-{
-    uint32_t room_id;
-    int32_t room_temp_mc;
-    uint64_t release_ns; /* breach posted by the sensor side */
-    uint64_t start_ns;   /* actuator began the control response */
-    uint64_t finish_ns;  /* control response finished */
-} act_sample_t;
+/* Shared classroom state. Sensors write it, the actuator and publisher read it.
+ * seq_begin is incremented before a write and seq_end set after it, so a reader
+ * that sees seq_begin != seq_end has caught a torn record. */
+typedef struct {
+    uint64_t timestamp_ns;
+    int32_t  room_temp_mc, outdoor_temp_mc;
+    uint8_t  occupied;
+    uint32_t seq_begin, seq_end;
+} room_state_t;
+extern room_state_t room_state[ROOM_COUNT];
 
-uint64_t now_ns(void);     /* CLOCK_MONOTONIC */
-void busy_ns(uint64_t ns); /* CPU spin, used by the demo */
-int act_spawn(pthread_t *t, int prio, void *(*fn)(void *), void *arg);
+/* Lock type of the room_state lock, one per experimental run. */
+typedef enum { LOCK_NONE, LOCK_SEM, LOCK_PI_MUTEX } lock_mode_t;
+/* LOCK_NONE     = Run A (no synchronisation)
+ * LOCK_SEM      = Run B (binary semaphore, no priority inheritance)
+ * LOCK_PI_MUTEX = Run C (pthread mutex with PTHREAD_PRIO_INHERIT) */
 
-/* use_inherit=1: PTHREAD_PRIO_INHERIT (QNX resolution run)
- * use_inherit=0: PTHREAD_PRIO_NONE    (baseline run) */
-int actuator_init(int use_inherit);
-int actuator_start(void);
-void actuator_post_breach(uint32_t room, int32_t temp_mc);
-void actuator_inject_stall_ms(unsigned ms); /* test hook for the watchdog */
-pthread_mutex_t *actuator_state_lock(void); /* guards the room command table */
-void actuator_stop(void);
-void actuator_report(const char *csv_path);
+uint64_t now_ns(void);                         /* CLOCK_MONOTONIC */
+void     busy_ns(uint64_t ns);
+int      act_spawn(pthread_t *t, int prio, void *(*fn)(void *), void *arg);
 
-int watchdog_start(void);
-void watchdog_stop(void);
+int      state_lock_init(lock_mode_t mode);
+void     state_lock(void);
+void     state_unlock(void);
+
+/* Decision rule: lamp on iff occupied; AC on iff occupied and temp > 24 C. */
+void     act_decide(uint8_t occupied, int32_t temp_mc, uint8_t *lamp, uint8_t *ac);
+void     actuator_relay(uint32_t room, uint8_t *lamp, uint8_t *ac);
+
+int      actuator_init(lock_mode_t mode);
+int      actuator_start(void);
+/* Sensor side, in this order for every sample:
+ *   ts = now_ns();  actuator_sample_released(ts);   (sample read)
+ *   ... commit the record to room_state under state_lock() ...
+ *   actuator_trigger(ts);                           (wake the actuator)      */
+void     actuator_sample_released(uint64_t release_ns);
+void     actuator_trigger(uint64_t release_ns);
+void     actuator_inject_delay_ms(unsigned ms);  /* delay injection test (FR6) */
+void     actuator_stop(void);
+void     actuator_report(const char *csv_path);
+
+int      watchdog_start(void);
+void     watchdog_stop(void);
+unsigned watchdog_alarms(void);
+void     watchdog_report(const char *csv_path);
 #endif

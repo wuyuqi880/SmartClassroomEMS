@@ -1,33 +1,31 @@
 #define _GNU_SOURCE
-#include <errno.h>
+#include <semaphore.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include "actuator.h"
-#include "config.h"
 
-typedef struct { uint8_t lamp_on, ac_on; uint32_t commands; } room_cmd_t;
+room_state_t room_state[ROOM_COUNT];
+atomic_ullong act_pending_ns;          /* release time of the request in flight, 0 = none */
+
+typedef struct { uint64_t release_ns, start_ns, finish_ns; uint32_t torn; } act_sample_t;
+typedef struct { uint8_t lamp, ac; } relay_t;
 
 static struct {
-    pthread_mutex_t m;          /* hand-off between sensor and actuator */
+    pthread_mutex_t m;                 /* signalling mutex, protects the pending flag only */
     pthread_cond_t  c;
-    pthread_mutex_t state_m;    /* guards rooms[] (shared with other threads) */
-    int      pending, stop;
-    uint32_t room;
-    int32_t  temp;
+    int      pending, stop, started;
     uint64_t release_ns;
     uint32_t overwritten;
-    unsigned stall_ms;
-    room_cmd_t rooms[ROOM_COUNT];
+    unsigned delay_ms;
+    relay_t  relay[ROOM_COUNT];
     act_sample_t log[ACT_LOG_MAX];
     int      nlog;
+    uint32_t torn_total;
     pthread_t tid;
-    int      started;
 } g;
-
-atomic_ullong act_heartbeat_ns;   /* read by watchdog.c, no lock needed */
 
 uint64_t now_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -44,87 +42,99 @@ int act_spawn(pthread_t *t, int prio, void *(*fn)(void *), void *arg) {
     pthread_attr_setschedparam(&a, &sp);
     e = pthread_create(t, &a, fn, arg);
     if (e) {
-        fprintf(stderr, "[rt] SCHED_FIFO prio %d refused (%s), using default scheduling\n", prio, strerror(e));
+        fprintf(stderr, "[rt] SCHED_FIFO priority %d refused (%s), using default scheduling\n", prio, strerror(e));
         e = pthread_create(t, NULL, fn, arg);
     }
     pthread_attr_destroy(&a);
     return e;
 }
 
-static int mutex_init(pthread_mutex_t *m, int inherit) {
-    pthread_mutexattr_t a; int e;
-    pthread_mutexattr_init(&a);
-    e = pthread_mutexattr_setprotocol(&a, inherit ? PTHREAD_PRIO_INHERIT : PTHREAD_PRIO_NONE);
-    if (!e) e = pthread_mutex_init(m, &a);
-    pthread_mutexattr_destroy(&a);
+/* ---- room_state lock, type chosen per run ---- */
+static lock_mode_t lmode;
+static sem_t lsem;
+static pthread_mutex_t lmutex;
+
+int state_lock_init(lock_mode_t mode) {
+    pthread_mutexattr_t a; int e = 0;
+    lmode = mode;
+    if (mode == LOCK_SEM) return sem_init(&lsem, 0, 1);
+    if (mode == LOCK_PI_MUTEX) {
+        pthread_mutexattr_init(&a);
+        e = pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT);   /* set explicitly */
+        if (!e) e = pthread_mutex_init(&lmutex, &a);
+        pthread_mutexattr_destroy(&a);
+    }
     return e;
 }
+void state_lock(void) {
+    if (lmode == LOCK_SEM) { while (sem_wait(&lsem) != 0) { } }
+    else if (lmode == LOCK_PI_MUTEX) pthread_mutex_lock(&lmutex);
+}
+void state_unlock(void) {
+    if (lmode == LOCK_SEM) sem_post(&lsem);
+    else if (lmode == LOCK_PI_MUTEX) pthread_mutex_unlock(&lmutex);
+}
 
-int actuator_init(int use_inherit) {
-    pthread_condattr_t ca; int e;
+void act_decide(uint8_t occupied, int32_t temp_mc, uint8_t *lamp, uint8_t *ac) {
+    *lamp = occupied ? 1 : 0;
+    *ac = (occupied && temp_mc > TEMP_LIMIT_MC) ? 1 : 0;
+}
+void actuator_relay(uint32_t room, uint8_t *lamp, uint8_t *ac) {
+    *lamp = g.relay[room % ROOM_COUNT].lamp; *ac = g.relay[room % ROOM_COUNT].ac;
+}
+
+int actuator_init(lock_mode_t mode) {
+    int e;
     memset(&g, 0, sizeof g);
-    if ((e = mutex_init(&g.m, use_inherit))) return e;
-    if ((e = mutex_init(&g.state_m, use_inherit))) return e;
-    pthread_condattr_init(&ca);
-    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);   /* timedwait on monotonic time */
-    e = pthread_cond_init(&g.c, &ca);
-    pthread_condattr_destroy(&ca);
-    atomic_store(&act_heartbeat_ns, now_ns());
-    return e;
+    memset(room_state, 0, sizeof room_state);
+    atomic_store(&act_pending_ns, 0);
+    if ((e = state_lock_init(mode))) return e;
+    if ((e = pthread_mutex_init(&g.m, NULL))) return e;
+    return pthread_cond_init(&g.c, NULL);
 }
 
-pthread_mutex_t *actuator_state_lock(void) { return &g.state_m; }
-void actuator_inject_stall_ms(unsigned ms) { g.stall_ms = ms; }
+void actuator_inject_delay_ms(unsigned ms) { g.delay_ms = ms; }
 
-void actuator_post_breach(uint32_t room, int32_t temp_mc) {
-    uint64_t t = now_ns();
+void actuator_sample_released(uint64_t release_ns) { atomic_store(&act_pending_ns, release_ns); }
+
+void actuator_trigger(uint64_t release_ns) {
     pthread_mutex_lock(&g.m);
-    if (g.pending) g.overwritten++;
-    g.room = room; g.temp = temp_mc; g.release_ns = t; g.pending = 1;
+    if (g.pending) g.overwritten++;          /* keep the older release time */
+    else { g.release_ns = release_ns; g.pending = 1; }
     pthread_cond_signal(&g.c);
     pthread_mutex_unlock(&g.m);
 }
 
-/* The "control response": switch the AC on and the lamp off in a hot,
- * empty or occupied room. Placeholder logic, short and bounded. */
-static void control_response(uint32_t room, int32_t temp_mc) {
-    pthread_mutex_lock(&g.state_m);
-    room_cmd_t *r = &g.rooms[room % ROOM_COUNT];
-    r->ac_on = temp_mc > TEMP_LIMIT_MC;
-    r->lamp_on = 0;
-    r->commands++;
-    pthread_mutex_unlock(&g.state_m);
-}
-
 static void *actuator_thread(void *arg) {
     (void)arg;
+    room_state_t snap[ROOM_COUNT];
     for (;;) {
-        struct timespec dl;
-        clock_gettime(CLOCK_MONOTONIC, &dl);
-        dl.tv_nsec += ACT_PERIOD_MS * 1000000L;
-        if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
-
         pthread_mutex_lock(&g.m);
-        while (!g.pending && !g.stop) {
-            if (pthread_cond_timedwait(&g.c, &g.m, &dl) == ETIMEDOUT) break;
-        }
+        while (!g.pending && !g.stop) pthread_cond_wait(&g.c, &g.m);
         if (g.stop) { pthread_mutex_unlock(&g.m); break; }
-        int have = g.pending;
-        uint32_t room = g.room; int32_t temp = g.temp; uint64_t rel = g.release_ns;
-        g.pending = 0;
+        uint64_t rel = g.release_ns; g.pending = 0;
         pthread_mutex_unlock(&g.m);
 
-        atomic_store(&act_heartbeat_ns, now_ns());
-        if (g.stall_ms) { unsigned s = g.stall_ms; g.stall_ms = 0; usleep(s * 1000u); }
-        if (!have) continue;
+        if (g.delay_ms) { unsigned d = g.delay_ms; g.delay_ms = 0; usleep(d * 1000u); }
 
         uint64_t st = now_ns();
-        control_response(room, temp);
+        state_lock();                                   /* copy all 15 records under the lock */
+        memcpy(snap, room_state, sizeof snap);
+        state_unlock();
+        uint32_t torn = 0;
+        for (int i = 0; i < ROOM_COUNT; i++) {
+            if (snap[i].seq_begin != snap[i].seq_end) torn++;
+            act_decide(snap[i].occupied, snap[i].room_temp_mc, &g.relay[i].lamp, &g.relay[i].ac);
+        }
         uint64_t fin = now_ns();
+
+        unsigned long long expect = rel;                /* request done unless a newer one arrived */
+        atomic_compare_exchange_strong(&act_pending_ns, &expect, 0);
+
+        g.torn_total += torn;
         if (g.nlog < ACT_LOG_MAX) {
             act_sample_t *s = &g.log[g.nlog++];
-            s->room_id = room; s->room_temp_mc = temp;
-            s->release_ns = rel; s->start_ns = st; s->finish_ns = fin;
+            s->release_ns = rel; s->start_ns = st; s->finish_ns = fin; s->torn = torn;
         }
     }
     return NULL;
@@ -135,7 +145,6 @@ int actuator_start(void) {
     if (!e) g.started = 1;
     return e;
 }
-
 void actuator_stop(void) {
     if (!g.started) return;
     pthread_mutex_lock(&g.m); g.stop = 1; pthread_cond_signal(&g.c); pthread_mutex_unlock(&g.m);
@@ -144,26 +153,24 @@ void actuator_stop(void) {
 }
 
 void actuator_report(const char *csv_path) {
-    uint64_t max_resp = 0, sum_resp = 0, min_resp = ~0ULL, wcet = 0;
-    int misses = 0;
+    uint64_t max_r = 0, sum_r = 0, max_x = 0; int miss = 0;
     FILE *f = csv_path ? fopen(csv_path, "w") : NULL;
-    if (f) fprintf(f, "room,temp_mc,release_ns,start_ns,finish_ns,latency_us,exec_us,deadline_met\n");
+    if (f) fprintf(f, "release_ns,start_ns,finish_ns,response_ms,exec_ms,deadline_met,torn_records\n");
     for (int i = 0; i < g.nlog; i++) {
         act_sample_t *s = &g.log[i];
-        uint64_t resp = s->finish_ns - s->release_ns, ex = s->finish_ns - s->start_ns;
-        int ok = resp <= ACT_DEADLINE_NS;
-        if (resp > max_resp) max_resp = resp;
-        if (resp < min_resp) min_resp = resp;
-        if (ex > wcet) wcet = ex;
-        sum_resp += resp; misses += !ok;
-        if (f) fprintf(f, "%u,%d,%llu,%llu,%llu,%.1f,%.1f,%d\n", s->room_id, s->room_temp_mc,
-                       (unsigned long long)s->release_ns, (unsigned long long)s->start_ns,
-                       (unsigned long long)s->finish_ns, resp / 1000.0, ex / 1000.0, ok);
+        uint64_t r = s->finish_ns - s->release_ns, x = s->finish_ns - s->start_ns;
+        int ok = r <= ACT_DEADLINE_NS;
+        if (r > max_r) max_r = r;
+        if (x > max_x) max_x = x;
+        sum_r += r; miss += !ok;
+        if (f) fprintf(f, "%llu,%llu,%llu,%.3f,%.3f,%d,%u\n", (unsigned long long)s->release_ns,
+                       (unsigned long long)s->start_ns, (unsigned long long)s->finish_ns,
+                       r / 1e6, x / 1e6, ok, s->torn);
     }
     if (f) fclose(f);
     if (!g.nlog) { printf("[actuator] no samples\n"); return; }
-    printf("[actuator] samples=%d overwritten=%u deadline=%.1fms misses=%d\n",
-           g.nlog, g.overwritten, ACT_DEADLINE_NS / 1e6, misses);
-    printf("[actuator] response latency us: min=%.1f avg=%.1f max=%.1f | WCET (start->finish) us: %.1f\n",
-           min_resp / 1e3, sum_resp / 1e3 / g.nlog, max_resp / 1e3, wcet / 1e3);
+    printf("[actuator] jobs=%d merged_triggers=%u D=%.0fms deadline_misses=%d torn_records=%u\n",
+           g.nlog, g.overwritten, ACT_DEADLINE_NS / 1e6, miss, g.torn_total);
+    printf("[actuator] response ms: mean=%.3f max=%.3f | max execution (WCET observed) ms: %.3f\n",
+           sum_r / 1e6 / g.nlog, max_r / 1e6, max_x / 1e6);
 }
