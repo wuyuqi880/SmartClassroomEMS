@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <string.h>
 #include <stdint.h>
+#include <inttypes.h>
 
 #include <sys/siginfo.h>
 #include <sys/neutrino.h>
@@ -41,6 +42,17 @@ typedef struct
     unsigned int write_position;
     unsigned int count;
 } SensorDataBuffer;
+
+typedef struct
+{
+    uint64_t interval_sample_count;
+    uint64_t minimum_interval_ns;
+    uint64_t maximum_interval_ns;
+    long double average_interval_ns;
+    uint64_t maximum_absolute_jitter_ns;
+    uint64_t previous_release_ns;
+    int has_previous_release;
+} SensorTimingStats;
 
 typedef struct
 {
@@ -1294,6 +1306,184 @@ void sensor_display_readings(
     printf("=====================================\n");
 }
 
+static int timespec_to_nanoseconds(
+    const struct timespec *timestamp,
+    uint64_t *nanoseconds)
+{
+    if (timestamp == NULL || nanoseconds == NULL ||
+        timestamp->tv_sec < 0 ||
+        timestamp->tv_nsec < 0 ||
+        timestamp->tv_nsec >= 1000000000L)
+    {
+        return EINVAL;
+    }
+
+    uint64_t seconds = (uint64_t)timestamp->tv_sec;
+    uint64_t subsecond_ns = (uint64_t)timestamp->tv_nsec;
+
+    if (seconds >
+        (UINT64_MAX - subsecond_ns) / UINT64_C(1000000000))
+    {
+        return EOVERFLOW;
+    }
+
+    *nanoseconds =
+        seconds * UINT64_C(1000000000) + subsecond_ns;
+    return 0;
+}
+
+static int update_sensor_timing_stats(
+    SensorTimingStats *stats,
+    uint64_t release_timestamp_ns)
+{
+    if (stats == NULL)
+    {
+        return EINVAL;
+    }
+
+    if (!stats->has_previous_release)
+    {
+        stats->previous_release_ns = release_timestamp_ns;
+        stats->has_previous_release = 1;
+        return 0;
+    }
+
+    if (release_timestamp_ns < stats->previous_release_ns)
+    {
+        stats->has_previous_release = 0;
+        return EINVAL;
+    }
+
+    uint64_t interval_ns =
+        release_timestamp_ns - stats->previous_release_ns;
+    stats->previous_release_ns = release_timestamp_ns;
+
+    if (stats->interval_sample_count == UINT64_MAX)
+    {
+        return EOVERFLOW;
+    }
+
+    uint64_t next_sample_count = stats->interval_sample_count + 1U;
+    uint64_t expected_interval_ns =
+        (uint64_t)SENSOR_INTERVAL_MS * UINT64_C(1000000);
+    uint64_t absolute_jitter_ns =
+        interval_ns >= expected_interval_ns
+            ? interval_ns - expected_interval_ns
+            : expected_interval_ns - interval_ns;
+
+    if (stats->interval_sample_count == 0U ||
+        interval_ns < stats->minimum_interval_ns)
+    {
+        stats->minimum_interval_ns = interval_ns;
+    }
+
+    if (stats->interval_sample_count == 0U ||
+        interval_ns > stats->maximum_interval_ns)
+    {
+        stats->maximum_interval_ns = interval_ns;
+    }
+
+    stats->average_interval_ns +=
+        ((long double)interval_ns - stats->average_interval_ns) /
+        (long double)next_sample_count;
+    stats->interval_sample_count = next_sample_count;
+
+    if (absolute_jitter_ns > stats->maximum_absolute_jitter_ns)
+    {
+        stats->maximum_absolute_jitter_ns = absolute_jitter_ns;
+    }
+
+    return 0;
+}
+
+static void record_timer_release(SensorTimingStats *stats)
+{
+    struct timespec observed_at;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &observed_at) == -1)
+    {
+        int error_status = errno;
+        stats->has_previous_release = 0;
+        report_sensor_error("clock_gettime timer release", error_status);
+        return;
+    }
+
+    uint64_t release_timestamp_ns;
+    int status = timespec_to_nanoseconds(
+        &observed_at,
+        &release_timestamp_ns
+    );
+
+    if (status != 0)
+    {
+        stats->has_previous_release = 0;
+        report_sensor_error("Invalid timer release timestamp", status);
+        return;
+    }
+
+    status = update_sensor_timing_stats(stats, release_timestamp_ns);
+
+    if (status != 0)
+    {
+        report_sensor_error("Timer interval statistics update", status);
+    }
+}
+
+static void print_sensor_timing_summary(
+    int building_id,
+    const SensorTimingStats *stats)
+{
+    int lock_status = pthread_mutex_lock(&print_mutex);
+
+    if (lock_status != 0)
+    {
+        fprintf(
+            stderr,
+            "[Building %d] Timing summary print mutex lock failed: %d\n",
+            building_id,
+            lock_status
+        );
+        return;
+    }
+
+    if (stats->interval_sample_count == 0U)
+    {
+        printf(
+            "[Timing] Building %d | Samples: 0 | "
+            "Min interval: n/a | Max interval: n/a | "
+            "Average interval: n/a | Max absolute jitter: n/a\n",
+            building_id
+        );
+    }
+    else
+    {
+        printf(
+            "[Timing] Building %d | Samples: %" PRIu64
+            " | Min interval: %.3Lf ms | Max interval: %.3Lf ms"
+            " | Average interval: %.3Lf ms"
+            " | Max absolute jitter: %.3Lf ms\n",
+            building_id,
+            stats->interval_sample_count,
+            (long double)stats->minimum_interval_ns / 1000000.0L,
+            (long double)stats->maximum_interval_ns / 1000000.0L,
+            stats->average_interval_ns / 1000000.0L,
+            (long double)stats->maximum_absolute_jitter_ns / 1000000.0L
+        );
+    }
+
+    int unlock_status = pthread_mutex_unlock(&print_mutex);
+
+    if (unlock_status != 0)
+    {
+        fprintf(
+            stderr,
+            "[Building %d] Timing summary print mutex unlock failed: %d\n",
+            building_id,
+            unlock_status
+        );
+    }
+}
+
 /* One independent sensor thread per building */
 void *building_sensor_thread(void *arg)
 {
@@ -1309,10 +1499,12 @@ void *building_sensor_thread(void *arg)
     int building_id = thread_args->building_id;
     volatile sig_atomic_t *shutdown_requested =
         thread_args->shutdown_requested;
+    SensorTimingStats timing_stats = {0};
 
     if (shutdown_requested == NULL)
     {
         report_sensor_error("Building sensor shutdown flag", EINVAL);
+        print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
 
@@ -1326,6 +1518,7 @@ void *building_sensor_thread(void *arg)
             building_id
         );
         report_sensor_error(operation, sensor_module_init_status);
+        print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
 
@@ -1338,6 +1531,7 @@ void *building_sensor_thread(void *arg)
     {
         int error_status = errno;
         report_sensor_error("ChannelCreate building sensor", error_status);
+        print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
 
@@ -1363,6 +1557,7 @@ void *building_sensor_thread(void *arg)
             );
         }
 
+        print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
 
@@ -1394,6 +1589,7 @@ void *building_sensor_thread(void *arg)
             report_sensor_error("ChannelDestroy after timer_create failure", errno);
         }
 
+        print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
 
@@ -1426,6 +1622,7 @@ void *building_sensor_thread(void *arg)
             report_sensor_error("ChannelDestroy after timer_settime failure", errno);
         }
 
+        print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
 
@@ -1469,6 +1666,11 @@ void *building_sensor_thread(void *arg)
 
             report_sensor_error("MsgReceivePulse building sensor", errno);
             break;
+        }
+
+        if (pulse.code == SENSOR_TIMER_PULSE_CODE)
+        {
+            record_timer_release(&timing_stats);
         }
 
         if (*shutdown_requested)
@@ -1600,6 +1802,8 @@ void *building_sensor_thread(void *arg)
     {
         report_sensor_error("ChannelDestroy building sensor", errno);
     }
+
+    print_sensor_timing_summary(building_id, &timing_stats);
 
     return NULL;
 }
