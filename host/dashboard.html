@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Classroom EMS</title>
+<style>
+:root{color-scheme:light;--ink:#182c38;--muted:#657785;--line:#e1e8e9;--green:#14765e;--pale:#e7f4ed;--blue:#49758c;--bg:#f4f7f6;--white:#fff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:1200px;margin:auto;padding:0 30px}header{background:white;border-bottom:1px solid var(--line)}.head{display:flex;align-items:center;justify-content:space-between;gap:20px;padding-top:21px;padding-bottom:21px}.brand{display:flex;align-items:center;gap:13px}.brand-mark{width:43px;height:43px;background:var(--pale);border-radius:12px;display:grid;place-items:center;color:var(--green)}.brand-mark svg{width:27px;height:27px}h1,h2,h3,p{margin:0}h1{font-size:20px;font-weight:700;letter-spacing:-.45px}h2{font-size:25px;letter-spacing:-.65px;font-weight:650}h3{font-size:15px;font-weight:650}.muted{color:var(--muted)}.small{font-size:12px}.connection{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}.dot{width:9px;height:9px;background:#9daab1;border-radius:50%;flex:none}.connection[data-state=live]{color:var(--green)}.connection[data-state=live] .dot{background:#279870;box-shadow:0 0 0 4px #e6f4ec}.connection[data-state=stale],.connection[data-state=error]{color:#9e5a1e}.connection[data-state=stale] .dot,.connection[data-state=error] .dot{background:#c07b33}
+main{padding-top:29px!important;padding-bottom:30px!important}.intro{display:flex;align-items:end;justify-content:space-between;gap:15px;margin-bottom:22px}.intro p{margin-top:4px}.clock{text-align:right;min-width:155px}.clock strong{display:block;font-size:23px;font-variant-numeric:tabular-nums;line-height:1.1;font-weight:650}.clock span{font-size:11px;color:var(--muted)}
+.notice{border-left:3px solid #b58b4c;background:#fff9eb;border-radius:5px;padding:10px 14px;color:#805d28;margin-bottom:17px}.notice[hidden]{display:none}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}.panel{background:white;border:1px solid var(--line);border-radius:13px;padding:19px;min-width:0}.kpi{min-height:130px}.kpi-top{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--muted);font-size:12px;font-weight:600}.glyph{width:31px;height:31px;background:#f0f5f3;color:var(--green);border-radius:8px;display:grid;place-items:center}.glyph svg{width:18px;height:18px}.value{font-size:31px;letter-spacing:-1px;font-weight:650;font-variant-numeric:tabular-nums;margin:9px 0 3px;line-height:1.15}.unit{font-size:15px;font-weight:500;color:var(--muted);letter-spacing:0}.columns{display:grid;grid-template-columns:1.25fr 1fr;gap:15px;margin-bottom:15px}.panel-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}.tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:3px 7px;white-space:nowrap}.energy-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:13px 0 5px;font-size:13px}.energy-row strong{font-variant-numeric:tabular-nums;font-weight:650}.track{height:10px;background:#eef2f2;border-radius:4px;overflow:hidden}.fill{height:100%;width:0%;background:#9aabb4;border-radius:4px;transition:width .3s}.fill.green{background:#2a9475}.energy-result{display:flex;justify-content:space-between;align-items:center;gap:12px;background:#f2f7f4;border-radius:9px;padding:11px 13px;margin-top:17px}.energy-result strong{font-size:23px;font-weight:650;letter-spacing:-.5px}.energy-result[data-positive=yes] strong{color:var(--green)}.energy-result[data-positive=no] strong{color:#a15c25}.note{font-size:11px;color:var(--muted);margin-top:12px;line-height:1.5}.counts{display:grid;grid-template-columns:1fr 1fr;gap:13px}.count{border:1px solid var(--line);padding:12px;border-radius:9px}.count strong{display:block;font-size:24px;font-weight:650;font-variant-numeric:tabular-nums;margin-top:3px}.count .label{font-size:12px;color:var(--muted)}.count[data-alert=yes] strong{color:#a15c25}.bottom{display:grid;grid-template-columns:1.25fr 1fr;gap:15px}.flow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0}.flow span{font-size:11px;font-weight:550;background:#f0f5f3;border:1px solid #e4ebe8;border-radius:6px;padding:7px 8px}.flow i{font-style:normal;color:#94a39f}.ai-summary{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);max-height:155px;overflow:auto}.foot{margin-top:17px;display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:11px;color:var(--muted)}details{margin-top:12px}summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 ui-monospace,Consolas,monospace;background:#f5f7f7;padding:12px;border-radius:7px;max-height:350px;overflow:auto}
+@media(max-width:850px){.kpis{grid-template-columns:1fr 1fr}.columns,.bottom{grid-template-columns:1fr}.wrap{padding-left:18px;padding-right:18px}.head{align-items:flex-start}.intro{align-items:flex-start}}
+@media(max-width:500px){.head,.intro,.foot{flex-direction:column;align-items:flex-start}.clock{text-align:left}.kpis{gap:9px}.panel{padding:14px}.value{font-size:25px}.brand h1{font-size:17px}}
+</style>
+</head>
+<body>
+<header><div class="wrap head">
+<div class="brand"><div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6M9 10h.01M15 10h.01"/></svg></div><div><h1>Smart Classroom EMS</h1><p class="small muted">QNX real-time energy management · SDG 4</p></div></div>
+<div><div class="connection" id="connection" data-state="waiting" role="status"><span class="dot"></span><span id="status">Waiting for telemetry</span></div><p class="small muted" id="packet-age">No packet received</p></div>
+</div></header>
+<main class="wrap">
+<div class="intro"><div><h2>Classroom overview</h2><p class="muted">3 buildings · 15 classrooms · Software-in-the-loop simulation</p></div><div class="clock"><strong id="sim-clock">--:--</strong><span id="sim-day">Simulated time</span></div></div>
+<div id="notice" class="notice" hidden role="status"></div>
+<section class="kpis" aria-label="Live classroom indicators">
+<article class="panel kpi"><div class="kpi-top">Valid classrooms<span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></svg></span></div><div class="value"><span id="valid">—</span><span class="unit" id="total"></span></div><p class="small muted">Sensor data accepted for analysis</p></article>
+<article class="panel kpi"><div class="kpi-top">Occupied classrooms<span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="7" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 4a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5v1"/></svg></span></div><div class="value" id="occupied">—</div><p class="small muted">From valid room readings</p></article>
+<article class="panel kpi"><div class="kpi-top">Average temperature<span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0Z"/><path d="M12 9v8"/></svg></span></div><div class="value"><span id="temperature">—</span><span class="unit"> °C</span></div><p class="small muted">Mean valid indoor temperature</p></article>
+<article class="panel kpi"><div class="kpi-top">Active equipment<span class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="m13 2-8 12h6l-1 8 9-13h-6l0-7Z"/></svg></span></div><div class="value" id="equipment">—</div><p class="small muted" id="equipment-detail">AC and lighting relay states</p></article>
+</section>
+<section class="columns">
+<article class="panel"><div class="panel-heading"><h3>Energy consumption</h3><span class="tag">Model estimate</span></div>
+<div class="energy-row"><span>Fixed-time control</span><strong id="fixed">—</strong></div><div class="track"><div class="fill" id="fixed-bar"></div></div>
+<div class="energy-row"><span>Occupancy-based control</span><strong id="actual">—</strong></div><div class="track"><div class="fill green" id="actual-bar"></div></div>
+<div class="energy-result" id="saving-box"><div><p id="saving-label">Energy reduction</p><p class="small muted" id="difference">Compared with fixed-time reference</p></div><strong id="saving">—</strong></div>
+<p class="note" id="energy-note">Waiting for confirmed relay states and valid simulation intervals.</p></article>
+<article class="panel"><div class="panel-heading"><h3>System monitoring</h3><span class="tag">Broker &amp; sensor counters</span></div>
+<div class="counts">
+<div class="count" id="invalid-box"><span class="label">Invalid rooms</span><strong id="invalid">—</strong></div>
+<div class="count" id="torn-box"><span class="label">Inconsistent records</span><strong id="torn">—</strong></div>
+<div class="count" id="anomaly-box"><span class="label">Sensor anomalies</span><strong id="anomaly">—</strong></div>
+<div class="count" id="alarm-box"><span class="label">Watchdog alarms</span><strong id="alarm">—</strong></div>
+</div><p class="note">Invalid and inconsistent records refer to the latest analytics sample; anomaly and alarm counts are cumulative broker counters.</p></article>
+</section>
+<section class="bottom">
+<article class="panel"><div class="panel-heading"><h3>Data flow</h3><span class="tag">Read-only host</span></div>
+<div class="flow"><span>Sensor &amp; Actuator</span><i>›</i><span>IPC Broker</span><i>›</i><span>Analytics</span><i>›</i><span>UDP Receiver</span><i>›</i><span>Dashboard</span></div>
+<p class="small muted">QNX native IPC → JSON / UDP → Windows host. The dashboard does not control classroom devices.</p>
+<details><summary>Latest telemetry JSON</summary><pre id="raw">{}</pre></details></article>
+<article class="panel"><div class="panel-heading"><h3>GenAI advisory</h3><span class="tag">Optional</span></div><div class="ai-summary" id="summary">Waiting for telemetry</div><p class="note">Advisory output only. No automated actuator commands.</p></article>
+</section>
+<footer class="foot"><span>Smart Classroom Energy Management System</span><span>600× simulation clock · 5 s nominal UDP period · Local dashboard</span></footer>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+const number=v=>typeof v==="number"&&Number.isFinite(v);
+const fmt=(v,n=0)=>number(v)?v.toFixed(n):"—";
+const text=(id,v)=>{el(id).textContent=v};
+function show(data,failed=false){
+ const s=data.telemetry||{},age=data.age_seconds,has=number(age)&&Object.keys(s).length>0;
+ const state=failed?"error":!has?"waiting":age>12?"stale":"live";
+ el("connection").dataset.state=state;
+ text("status",{error:"Dashboard unavailable",waiting:"Waiting for telemetry",stale:"Telemetry stale",live:"Receiving QNX telemetry"}[state]);
+ text("packet-age",has?"Last packet "+fmt(age,1)+" s ago":"No packet received");
+ const warning=el("notice");warning.hidden=state==="live"||state==="waiting";
+ warning.textContent=state==="stale"?"Showing last received values. No recent QNX packets; these values are not live.":"Unable to read the local telemetry service.";
+ text("valid",fmt(s.valid_rooms));text("total",number(s.total_rooms)?" / "+fmt(s.total_rooms):"");text("occupied",fmt(s.occupied_rooms));text("temperature",fmt(s.average_temperature_c,1));
+ const confirmed=s.relay_states_confirmed===true;
+ const equipment=confirmed&&number(s.active_ac)&&number(s.active_lamps);
+ text("equipment",equipment?fmt(s.active_ac+s.active_lamps):"—");
+ text("equipment-detail",equipment?fmt(s.active_ac)+" AC · "+fmt(s.active_lamps)+" lights":"Relay state not confirmed");
+ if(number(s.simulated_minute)&&s.simulated_minute>=0){const m=Math.floor(s.simulated_minute+1e-5);text("sim-clock",String(Math.floor(m%1440/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0"));text("sim-day","Simulated day "+(Math.floor(m/1440)+1)+" · 600×");}
+ else{text("sim-clock","--:--");text("sim-day","Simulated time");}
+ for(const [id,key] of [["invalid","invalid_rooms"],["torn","inconsistent_records"],["anomaly","anomaly_count"],["alarm","alarm_count"]]){text(id,fmt(s[key]));el(id+"-box").dataset.alert=number(s[key])&&s[key]>0?"yes":"no"}
+ const a=confirmed&&number(s.energy_kwh)?s.energy_kwh:null,b=confirmed&&number(s.fixed_energy_kwh)?s.fixed_energy_kwh:null;
+ const scale=Math.max(a??0,b??0,0.00001);
+ text("actual",a===null?"—":fmt(a,3)+" kWh");text("fixed",b===null?"—":fmt(b,3)+" kWh");
+ el("actual-bar").style.width=100*Math.max(0,a??0)/scale+"%";el("fixed-bar").style.width=100*Math.max(0,b??0)/scale+"%";
+ const saving=confirmed&&b>0&&number(s.energy_saving_percent)?s.energy_saving_percent:null;
+ text("saving",saving===null?"—":fmt(Math.abs(saving),2)+"%");text("saving-label",saving!==null&&saving<0?"Energy increase":"Energy reduction");
+ el("saving-box").dataset.positive=saving===null?"":saving>=0?"yes":"no";
+ text("difference",a!==null&&b!==null&&b>0?fmt(Math.abs(b-a),3)+" kWh "+(b>=a?"less":"more")+" than fixed-time control":"Compared with fixed-time reference");
+ let note=!has?"Waiting for confirmed relay states and valid simulation intervals.":!confirmed?"Energy estimates unavailable until relay states are confirmed.":!s.complete_energy_interval?"Incomplete current sample; estimates exclude invalid intervals.":"Simulated energy only; not physical meter measurements.";
+ if(confirmed&&number(s.energy_coverage_sim_seconds))note+=" Coverage: "+fmt(s.energy_coverage_sim_seconds/3600,2)+" h.";
+ if(confirmed&&number(s.lamp_w_assumption))note+=" Lamp assumption: "+fmt(s.lamp_w_assumption)+" W.";
+ if(b===0&&a!==null)note+=" Reduction undefined while the reference is zero.";
+ text("energy-note",note);
+ text("summary",data.summary||"No advisory available.");text("raw",JSON.stringify(s,null,2));
+}
+let refreshing=false;
+async function refresh(){if(refreshing)return;refreshing=true;try{const res=await fetch("/data",{cache:"no-store"});if(!res.ok)throw Error("HTTP");show(await res.json())}catch(e){show({telemetry:{},age_seconds:null,summary:"Unavailable"},true)}finally{refreshing=false}}
+refresh();setInterval(refresh,1000);
+</script>
+</body></html>
