@@ -2,11 +2,11 @@ PLATFORM ?= x86_64
 BUILD_PROFILE ?= debug
 SENSOR_SYNC_MODE ?= 1
 CC = qcc -Vgcc_nto$(PLATFORM)
-OUT = build/$(PLATFORM)-$(BUILD_PROFILE)
+OUT ?= build/$(PLATFORM)-$(BUILD_PROFILE)
 CFLAGS = -std=gnu11 -Wall -Wextra -g -O0 -Iinclude
 SENSOR_CFLAGS = $(CFLAGS) -DSENSOR_SYNC_MODE=$(SENSOR_SYNC_MODE) -Isrc/sensor_node -Isrc/actuator_ctrl
 COMMON = src/common/crc32.c src/ipc_security_broker/validate.c
-HEADERS = include/protocol.h include/config.h
+HEADERS = include/protocol.h include/config.h include/simulation_time.h
 SENSOR_SUPPORT_SOURCES = src/sensor_node/sensors.c src/sensor_node/telemetry.c src/common/publisher.c src/common/crc32.c src/ipc_security_broker/validate.c
 ACTUATOR_SOURCES = src/actuator_ctrl/actuator.c src/actuator_ctrl/watchdog.c
 SENSOR_SOURCES = src/sensor_node/main.c src/sensor_node/actuator_adapter.c $(SENSOR_SUPPORT_SOURCES) $(ACTUATOR_SOURCES)

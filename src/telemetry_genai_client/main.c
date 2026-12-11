@@ -1,6 +1,7 @@
 #define _QNX_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "analytics.h"
+#include "simulation_time.h"
 #include "fault_injector.h"
 #include <sys/dispatch.h>
 #include <sys/socket.h>
@@ -22,6 +23,7 @@
 typedef struct {
     pthread_mutex_t lock;
     atomic_bool stop;
+    atomic_bool failed;
     ems_reply_t latest;
     int have;
     char json[4096];
@@ -30,6 +32,7 @@ typedef struct {
     unsigned port;
     double lamp_w;
     int relay_ready;
+    unsigned load_cycles;
 } app_t;
 static volatile sig_atomic_t interrupted;
 static void on_signal(int sig) { (void)sig; interrupted=1; }
@@ -64,6 +67,12 @@ static int fetch(app_t *a,int coid,uint32_t *next) {
             mark_no_data(a); return 0;
         }
         fprintf(stderr,"fetch status=%u (sequence may need operator correction)\n",reply.status);
+        if(reply.status==EMS_REPLAY) {
+            fputs("Replay rejected: stop client and use a fresh broker or a correct --first-seq.\n",stderr);
+            atomic_store(&a->failed,true);
+            atomic_store(&a->stop,true);
+            errno=EPROTO;
+        }
         return -1;
     }
     int rc=pthread_mutex_lock(&a->lock);
@@ -73,16 +82,10 @@ static int fetch(app_t *a,int coid,uint32_t *next) {
     if(rc){errno=rc;return -1;}
     return 0;
 }
-static int fixed_active(void) {
-    time_t now=time(NULL);
-    struct tm tm;
-    if(now==(time_t)-1 || !localtime_r(&now,&tm)) return 0;
-    return tm.tm_wday>=1 && tm.tm_wday<=5 && tm.tm_hour>=7 && tm.tm_hour<18;
-}
 static void *aggregate_worker(void *arg) {
     app_t *a=arg;
-    uint64_t last=0, deadline=monotonic_ns();
-    double actual_kwh=0,fixed_kwh=0;
+    uint64_t last=0, epoch=0, deadline=monotonic_ns();
+    double actual_kwh=0,fixed_kwh=0,covered_sim_seconds=0;
     double prev_actual=0,prev_fixed=0;
     int prev_complete=0;
     while(!atomic_load(&a->stop) && deadline) {
@@ -98,21 +101,24 @@ static void *aggregate_worker(void *arg) {
             for(unsigned i=0;i<ROOM_COUNT;++i) {
                 ems_room_t *r=&snapshot.latest.rooms[i];
                 if(!r->timestamp_ns || r->timestamp_ns>now ||
-                   now-r->timestamp_ns>3000000000ULL) r->reserved|=1U;
+                   now-r->timestamp_ns>EMS_ROOM_MAX_AGE_NS) r->reserved|=1U;
             }
             analytics_sample_t s;
-            if(!analytics_compute(&snapshot.latest,a->lamp_w,fixed_active(),&s)) {
+            if(!epoch) epoch=now;
+            double sim_seconds=ems_sim_seconds(epoch,now);
+            if(!analytics_compute(&snapshot.latest,a->lamp_w,1,&s)) {
                 int complete=(s.valid==ROOM_COUNT && a->relay_ready);
                 if(complete && prev_complete && last && now>=last && now-last<=2000000000ULL) {
-                    double dt=(double)(now-last)/1e9;
+                    double dt=sim_seconds-ems_sim_seconds(epoch,last);
                     actual_kwh+=prev_actual*dt/3600000.0;
-                    fixed_kwh+=prev_fixed*dt/3600000.0;
+                    fixed_kwh+=prev_fixed*ems_fixed_active_seconds(ems_sim_seconds(epoch,last),sim_seconds)/3600000.0;
+                    covered_sim_seconds+=dt;
                 }
                 prev_complete=complete;
                 prev_actual=s.actual_w; prev_fixed=s.fixed_w; last=now;
                 char temp[64], actual[64], fixed[64], saving[64], json[4096];
                 if(s.valid) snprintf(temp,sizeof temp,"%.3f",s.mean_c); else strcpy(temp,"null");
-                if(a->relay_ready) {
+                if(a->relay_ready && covered_sim_seconds>0) {
                     snprintf(actual,sizeof actual,"%.8f",actual_kwh);
                     snprintf(fixed,sizeof fixed,"%.8f",fixed_kwh);
                 } else { strcpy(actual,"null"); strcpy(fixed,"null"); }
@@ -125,12 +131,12 @@ static void *aggregate_worker(void *arg) {
                    "\"occupied_rooms\":%u,\"average_temperature_c\":%s,"
                    "\"active_ac\":%u,\"active_lamps\":%u,\"anomaly_count\":%u,\"alarm_count\":%u,"
                    "\"relay_states_confirmed\":%s,\"complete_energy_interval\":%s,"
-                   "\"lamp_w_assumption\":%.3f,\"energy_kwh\":%s,\"fixed_energy_kwh\":%s,"
+                   "\"simulated_minute\":%.3f,\"energy_coverage_sim_seconds\":%.3f,\"lamp_w_assumption\":%.3f,\"energy_kwh\":%s,\"fixed_energy_kwh\":%s,"
                    "\"energy_saving_percent\":%s}",
                    now,ROOM_COUNT,s.valid,s.invalid,s.inconsistent,s.occupied,temp,s.ac,s.lamps,
                    snapshot.counters.anomaly,snapshot.counters.alarm,
                    a->relay_ready?"true":"false",complete?"true":"false",
-                   a->lamp_w,actual,fixed,saving);
+                   sim_seconds/60.0,covered_sim_seconds,a->lamp_w,actual,fixed,saving);
                 if(n>0 && (size_t)n<sizeof json) {
                     if(pthread_mutex_lock(&a->lock)) break;
                     if(a->have) { memcpy(a->json,json,(size_t)n+1); a->json_ready=1; }
@@ -148,15 +154,15 @@ static void *aggregate_worker(void *arg) {
 static void *udp_worker(void *arg) {
     app_t *a=arg;
     int fd=socket(AF_INET,SOCK_DGRAM,0);
-    if(fd<0){perror("socket");atomic_store(&a->stop,true);return NULL;}
+    if(fd<0){perror("socket");atomic_store(&a->failed,true);atomic_store(&a->stop,true);return NULL;}
     int flags=fcntl(fd,F_GETFL,0);
     if(flags<0 || fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0) {
-        perror("fcntl socket");close(fd);atomic_store(&a->stop,true);return NULL;
+        perror("fcntl socket");close(fd);atomic_store(&a->failed,true);atomic_store(&a->stop,true);return NULL;
     }
     struct sockaddr_in dest={0};
     dest.sin_family=AF_INET;dest.sin_port=htons((uint16_t)a->port);
     if(inet_pton(AF_INET,a->host,&dest.sin_addr)!=1) {
-        fprintf(stderr,"invalid host IPv4\n");close(fd);atomic_store(&a->stop,true);return NULL;
+        fprintf(stderr,"invalid host IPv4\n");close(fd);atomic_store(&a->failed,true);atomic_store(&a->stop,true);return NULL;
     }
     uint64_t deadline=monotonic_ns();
     while(!atomic_load(&a->stop) && deadline) {
@@ -183,6 +189,11 @@ static void *udp_worker(void *arg) {
     }
     close(fd);return NULL;
 }
+static void *app_cpu_load(void *arg) {
+    app_t *a=arg;
+    cpu_load_args_t load={.stop=&a->stop,.cycles=a->load_cycles};
+    return cpu_load_worker(&load);
+}
 static int start_worker(pthread_t *t,void *(*fn)(void*),void *arg,int priority,const char *name) {
     pthread_attr_t attr; struct sched_param sp={.sched_priority=priority};
     int rc=pthread_attr_init(&attr); if(rc) return rc;
@@ -194,8 +205,14 @@ static int start_worker(pthread_t *t,void *(*fn)(void*),void *arg,int priority,c
     if(rc) { fprintf(stderr,"%s FIFO create failed: %d\n",name,rc); return rc; }
     int policy=0;
     rc=pthread_getschedparam(*t,&policy,&sp);
-    if(!rc) printf("[%s] actual policy=%d priority=%d (FIFO=%d)\n",name,policy,sp.sched_priority,SCHED_FIFO);
-    else fprintf(stderr,"%s scheduling verification failed: %d\n",name,rc);
+    if(!rc && policy==SCHED_FIFO && sp.sched_priority==priority)
+        printf("[%s] actual policy=%d priority=%d (FIFO=%d)\n",name,policy,sp.sched_priority,SCHED_FIFO);
+    else {
+        fprintf(stderr,"%s scheduling verification failed: %d\n",name,rc);
+        app_t *app=arg;
+        atomic_store(&app->failed,true);
+        atomic_store(&app->stop,true);
+    }
     return 0;
 }
 static int parse_u32(const char *s,uint32_t *v) {
@@ -206,9 +223,10 @@ static int parse_u32(const char *s,uint32_t *v) {
     *v=(uint32_t)n;return 0;
 }
 int main(int argc,char **argv) {
-    app_t a={.host="10.0.2.2",.port=5005,.lamp_w=40.0};
+    app_t a={.host="10.0.2.2",.port=5005,.lamp_w=40.0,.load_cycles=300};
     uint32_t next=1;int load=0;
     atomic_init(&a.stop,false);
+    atomic_init(&a.failed,false);
     for(int i=1;i<argc;++i) {
         if(!strcmp(argv[i],"--host") && i+1<argc) a.host=argv[++i];
         else if(!strcmp(argv[i],"--port") && i+1<argc) {
@@ -220,12 +238,26 @@ int main(int argc,char **argv) {
             if(*end || !isfinite(a.lamp_w) || a.lamp_w<0 || a.lamp_w>100000) return 2;
         } else if(!strcmp(argv[i],"--relay-ready")) a.relay_ready=1;
         else if(!strcmp(argv[i],"--cpu-load")) load=1;
+        else if(!strcmp(argv[i],"--load-cycles") && i+1<argc) {
+            uint32_t cycles;
+            if(parse_u32(argv[++i],&cycles) || cycles>1500) return 2;
+            a.load_cycles=cycles;load=1;
+        }
         else if(!strcmp(argv[i],"--contention-test")) return contention_selftest()?1:0;
-        else {fprintf(stderr,"usage: %s [--host IPv4] [--port N] [--first-seq N] [--lamp-w W] [--relay-ready] [--cpu-load] [--contention-test]\n",argv[0]);return 2;}
+        else {fprintf(stderr,"usage: %s [--host IPv4] [--port N] [--first-seq N] [--lamp-w W] [--relay-ready] [--cpu-load] [--load-cycles N] [--contention-test]\n",argv[0]);return 2;}
     }
     setvbuf(stdout,NULL,_IOLBF,0);
     struct sigaction sa={0};sa.sa_handler=on_signal;sigemptyset(&sa.sa_mask);
     if(sigaction(SIGINT,&sa,NULL)||sigaction(SIGTERM,&sa,NULL)) {perror("sigaction");return 1;}
+    struct sched_param event_sched={.sched_priority=20};
+    int event_policy=0;
+    int event_rc=pthread_setschedparam(pthread_self(),SCHED_FIFO,&event_sched);
+    if(!event_rc) event_rc=pthread_getschedparam(pthread_self(),&event_policy,&event_sched);
+    if(event_rc || event_policy!=SCHED_FIFO || event_sched.sched_priority!=20) {
+        fputs("Analytics IPC event loop requires SCHED_FIFO priority 20\n",stderr);
+        return 1;
+    }
+    puts("[ipc] actual FIFO priority 20");
     pthread_mutexattr_t ma;
     int rc=pthread_mutexattr_init(&ma);if(rc)return 1;
     rc=pthread_mutexattr_setprotocol(&ma,PTHREAD_PRIO_INHERIT);
@@ -235,7 +267,7 @@ int main(int argc,char **argv) {
     if(start_worker(&agg,aggregate_worker,&a,20,"aggregator")) {result=1;goto cleanup;} ag=1;
     if(start_worker(&udp,udp_worker,&a,10,"udp")) {result=1;goto cleanup;} ud=1;
     if(load) {
-        if(start_worker(&cpu,cpu_load_worker,&a.stop,30,"fault-load")) {result=1;goto cleanup;} cp=1;
+        if(start_worker(&cpu,app_cpu_load,&a,30,"fault-load")) {result=1;goto cleanup;} cp=1;
     }
     int chid=ChannelCreate(0);
     if(chid<0){perror("ChannelCreate");result=1;goto cleanup;}
@@ -256,7 +288,13 @@ int main(int argc,char **argv) {
             registered=1;
             if(request(coid,MSG_REGISTER_EVENT,&next,&event,sizeof event,&reply)<0)
                 perror("register request");
-            else if(reply.status!=EMS_OK) fprintf(stderr,"register status=%u\n",reply.status);
+            else if(reply.status!=EMS_OK) {
+                fprintf(stderr,"register status=%u\n",reply.status);
+                if(reply.status==EMS_REPLAY) {
+                    fputs("Replay rejected: restart with correct --first-seq or fresh broker.\n",stderr);
+                    result=1; atomic_store(&a.stop,true);
+                }
+            }
             else {
                 puts("[ipc] event registration successful");
                 if(!fetch(&a,coid,&next)) {
@@ -287,5 +325,5 @@ cleanup:
     if(join_failed) {fputs("worker join failed\n",stderr);return 1;}
     if(pthread_mutex_destroy(&a.lock)) result=1;
     puts("[analytics] stopped");
-    return result;
+    return result || atomic_load(&a.failed);
 }

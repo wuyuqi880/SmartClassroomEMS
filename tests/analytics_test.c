@@ -1,4 +1,5 @@
 #include "../src/telemetry_genai_client/analytics.h"
+#include "simulation_time.h"
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -19,6 +20,13 @@ int main(void) {
     CHECK(!analytics_compute(&b,40,1,&a));
     CHECK(fabs(a.actual_w-6640)<0.001);
     CHECK(analytics_compute(&b,-1,1,&a)!=0);
-    puts("PASS analytics mock-data assertions (not measured energy)");
+    CHECK(fabs(ems_sim_seconds(1000000000ULL,1100000000ULL)-60.0)<0.00001);
+    CHECK(fabs(ems_sim_seconds(0,144000000000ULL)-86400.0)<0.00001);
+    CHECK(fabs(ems_fixed_active_seconds(0,86400)-39600.0)<0.00001);
+    CHECK(fabs(ems_fixed_active_seconds(25170,25230)-30.0)<0.00001);
+    CHECK(fabs(ems_fixed_active_seconds(64770,64830)-30.0)<0.00001);
+    CHECK(ems_fixed_active_seconds(5*86400.0,7*86400.0)==0.0);
+    CHECK(fabs(ems_fixed_active_seconds(0,7*86400.0)-5*39600.0)<0.00001);
+    puts("PASS analytics and simulated clock assertions (not measured energy)");
     return 0;
 }

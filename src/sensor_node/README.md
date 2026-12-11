@@ -126,3 +126,6 @@ After capturing the logs, stop the Sensor Node with Ctrl+C and then stop the bro
 
 ### Broker fetch test sequence
 Run sensor_broker_fetch_test with a fresh broker and no other source-3 client. For a retained broker, use --first-seq N where N exceeds the last accepted CLIENT_ID sequence in the broker log. Do not run this test concurrently with the analytics client. The replay rule is unchanged.
+
+## Final integration configuration
+The normal integration preserves SENSOR_SYNC_MODE=1. The control coordinator and building workers use FIFO 40, and the independent publisher uses FIFO 25 at a nominal 500 ms period. See docs/phase2_compatibility.md for safe experiment options and timing CSV output. The default actuator uses a PI mutex; --experiment-lock sem or mutex is an explicit bounded stress configuration, not normal operation.

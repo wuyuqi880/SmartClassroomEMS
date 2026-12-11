@@ -208,9 +208,19 @@ int main(int argc,char **argv) {
         if(e) fprintf(stderr,"sigwait: %s\n",strerror(e));
     }
     atomic_store(&stopping,1);
-    for(unsigned i=0;i<started;i++) pthread_join(threads[i],NULL);
-    name_detach(attach,0);
-    pthread_mutex_destroy(&state_lock);
+    for(unsigned i=0;i<started;i++) {
+        int join_error=pthread_join(threads[i],NULL);
+        if(join_error) {
+            fprintf(stderr,"worker join failed: %s; leaving resources for process exit\n",strerror(join_error));
+            return EXIT_FAILURE;
+        }
+    }
+    if(name_detach(attach,0)<0) { perror("name_detach"); e=EIO; }
+    int destroy_error=pthread_mutex_destroy(&state_lock);
+    if(destroy_error) {
+        fprintf(stderr,"state mutex destroy: %s\n",strerror(destroy_error));
+        e=destroy_error;
+    }
     printf("[broker] STOPPED accepted=%u anomaly=%u alarm=%u disconnect=%u delivered=%u delivery_errors=%u\n",
            counters.accepted,counters.anomaly,counters.alarm,counters.disconnect,delivered,delivery_errors);
     return e || atomic_load(&worker_failed) ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -139,6 +139,19 @@ int main(void)
     CHECK(copied_reserved_bits_match(&batch));
     CHECK(relay_is((uint32_t)invalid_index + 1U, 1U, 1U));
     puts("PASS Test C: valid recovery clears invalid state and resumes normal control");
+    /* Retained timestamp alone can become too old, even with a clear flag. */
+    make_valid_batch(&batch);
+    uint64_t now = now_ns();
+    batch.rooms[invalid_index].timestamp_ns =
+        now > UINT64_C(4000000000) ? now-UINT64_C(4000000000) : 0;
+    CHECK(submit_and_wait(&batch) == 0);
+    CHECK(relay_is((uint32_t)invalid_index + 1U, 0U, 0U));
+    CHECK(relay_is(1U, 1U, 1U));
+    puts("PASS elapsed-age stale record forces OFF");
+    batch.rooms[invalid_index].timestamp_ns = now_ns()+UINT64_C(1000000000);
+    CHECK(submit_and_wait(&batch) == 0);
+    CHECK(relay_is((uint32_t)invalid_index + 1U, 0U, 0U));
+    puts("PASS future timestamp forces OFF");
     result = EXIT_SUCCESS;
 
 cleanup:

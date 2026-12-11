@@ -8,6 +8,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "actuator.h"
+#include "simulation_time.h"
 
 room_state_t room_state[ROOM_COUNT];
 atomic_ullong act_pending_ns;          /* release time of the request in flight, 0 = none */
@@ -240,7 +241,10 @@ static void *actuator_thread(void *arg) {
         for (int i = 0; i < ROOM_COUNT; i++) {
             const int consistent = snap[i].seq_begin == snap[i].seq_end;
             if (!consistent) torn++;
+            const uint64_t checked_at = now_ns();
             const int valid = snap[i].timestamp_ns != 0U &&
+                snap[i].timestamp_ns <= checked_at &&
+                checked_at - snap[i].timestamp_ns <= EMS_ROOM_MAX_AGE_NS &&
                 (snap[i].reserved & ACT_ROOM_INVALID_MASK) == 0U &&
                 (snap[i].reserved & (uint8_t)~ACT_ROOM_INVALID_MASK) == 0U;
             if (valid && consistent)

@@ -26,3 +26,6 @@ Watchdog: Run B 2883 rows, max response 444.944 ms, max execution 0.857 ms, 11 r
 - Verify QNX target and one-vCPU experiment configuration, host Python installation, UDP destination and firewall. Run all applicable tests on QNX with fresh broker between isolated scenarios; collect actual logs and screenshots.
 - Test dashboard/receiver, shutdown, reconnect, and full-system timings. GenAI is optional in the revised architecture.
 - Update report only from real observations; no new runtime, trace, energy saving or deadline guarantee is claimed here.
+
+## Follow-up compatibility changes
+See [Phase 2 compatibility and experiment configuration](phase2_compatibility.md) for the subsequent clock, scheduling, publisher, freshness and experiment changes. Earlier pending bullets describe the state before that update.

@@ -4,11 +4,11 @@ CFLAGS = -std=gnu11 -Wall -Wextra -g -O0 -I../../include -I../../src/actuator_ct
 OUT = ../../build/x86_64-debug
 .PHONY: all clean actuator_validity_test
 all: $(OUT)/actuator_demo $(OUT)/actuator_validity_test
-$(OUT)/actuator_demo: actuator_demo.c actuator.c watchdog.c actuator.h
+$(OUT)/actuator_demo: actuator_demo.c actuator.c watchdog.c actuator.h ../../include/simulation_time.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ actuator_demo.c actuator.c watchdog.c
 actuator_validity_test: $(OUT)/actuator_validity_test
-$(OUT)/actuator_validity_test: ../../tests/actuator_validity_test.c actuator.c actuator.h ../../src/sensor_node/telemetry.h
+$(OUT)/actuator_validity_test: ../../tests/actuator_validity_test.c actuator.c actuator.h ../../include/simulation_time.h ../../src/sensor_node/telemetry.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ ../../tests/actuator_validity_test.c actuator.c
 clean:

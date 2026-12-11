@@ -6,7 +6,7 @@ Process 3 prototype for telemetry aggregation, UDP host communication and fault-
 - Process 3: named-channel IPC client with secure event registration, notify-and-fetch, 3 s request timeout, one shared increasing CLIENT_ID sequence, reconnect and signal shutdown.
 - PI-protected snapshot; SCHED_FIFO aggregator priority 20 / 1 s, UDP worker priority 10 / 5 s, optional bounded CPU load priority 30 / nominal 150 ms busy per 200 ms (300 cycles).
 - 15-room validation: global ID, sequence equality/evenness, timestamp age, reserved bits, temperature and binary-state ranges. Invalid and inconsistent rows excluded.
-- Power model: 80 W/degree C positive cooling delta; configurable lamp wattage (40 W demonstration assumption only); fixed baseline weekdays 07:00–18:00 in guest local time. Accumulate only complete, fresh, relay-confirmed intervals; gaps are skipped, not silently zero-filled. Energy is null until --relay-ready is explicitly supplied after actuator integration; partial coverage is indicated and cumulative values are estimates, not physical measurements.
+- Power model: 80 W/degree C positive cooling delta; configurable lamp wattage (40 W demonstration assumption only); fixed baseline weekdays 07:00–18:00 on the compressed monotonic simulation clock (Monday starts at the first available batch). Accumulate only complete, fresh, relay-confirmed intervals; gaps are skipped, not silently zero-filled. Energy is null until --relay-ready is explicitly supplied after actuator integration; partial coverage is indicated and cumulative values are estimates, not physical measurements.
 - JSON/UDP bridge; Python 3 standard-library receiver, JSONL evidence log, atomic latest.json snapshot; optional local Ollama GenAI, advisory only, never in control path.
 - Analytics mock-data assertions, bad-token/CRC/replay harness, isolated two-worker circular-wait-risk test using trylock and consistent ordering, bounded CPU-load mode.
 
@@ -48,7 +48,7 @@ On three QNX guest terminals, deploy and start the broker, sensor, and client:
 ```
 Set `--host` to an address verified for the actual guest network. Use `10.0.2.2` only for QEMU user-mode networking when confirmed. Stop via SIGINT/SIGTERM. Confirm actual FIFO policy and priorities, registration, 15-room telemetry, JSON packets received, and graceful exit. Test broker/client loss on an isolated target; preserve request sequence across reconnects; after restarting the client against the same broker choose --first-seq using broker logs. No other client test may share CLIENT_ID concurrently.
 Enable --cpu-load only for bounded experiments; compare equivalent target configurations and collect actuator/sensor timing evidence, not just CPU logs. --contention-test demonstrates circular-wait risk without deliberately hanging production threads. Actual shared-state race/inversion A/B/C experiments remain team work.
-After Member 2 integrates real relay state, validate lamp rating and run --relay-ready --lamp-w <agreed watts>. Do not interpret the current sensor's zero relay placeholders as energy savings.
+The final integration branch includes Member 2 relay outputs; after verifying them on QNX, validate lamp rating and run --relay-ready --lamp-w <agreed watts>. Do not interpret the current sensor's zero relay placeholders as energy savings.
 Optional: start a local Ollama model and run python host\receiver.py --ollama-model <installed-model>. No API key required, no remote AI calls. If GenAI is unavailable, the receiver continues saving telemetry and reports the error in the summary field.
 
 ## Verification status (checked 2026-12-11)
@@ -65,3 +65,6 @@ Optional: start a local Ollama model and run python host\receiver.py --ollama-mo
 
 ## Host snapshot interface
 The receiver writes results/member4/latest.json using atomic replacement. Fields: telemetry (broker-derived summary object), received_at_unix (host wall-clock seconds or null before first packet), summary (GenAI status/text). The UI can read this file without opening the UDP port. Use --snapshot to choose a shared file path. Web UI is outside this package.
+
+## Final integration changes
+See docs/phase2_compatibility.md for the 600x time compression, coverage fields, provisional 3-second freshness rule, bounded --load-cycles option and coordinated experiments. The historical verification status above applies to the earlier Member 4 checkout; the final branch now cross-builds all targets. Runtime tests remain pending.

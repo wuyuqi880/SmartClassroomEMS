@@ -16,10 +16,11 @@ void sleep_period_until(uint64_t ns) {
     do { rc=clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&t,NULL); } while(rc==EINTR);
 }
 void *cpu_load_worker(void *arg) {
-    atomic_bool *stop=arg;
+    cpu_load_args_t *load=arg;
+    atomic_bool *stop=load->stop;
     uint64_t start=monotonic_ns();
     if (!start) return NULL;
-    for (unsigned i=0; i<300 && !atomic_load(stop); ++i) {
+    for (unsigned i=0; i<load->cycles && !atomic_load(stop); ++i) {
         uint64_t now=monotonic_ns();
         if (!now) break;
         uint64_t busy=now+150000000ULL;
