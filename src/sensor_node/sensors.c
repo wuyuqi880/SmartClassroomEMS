@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <time.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <errno.h>
 #include <string.h>
 #include <stdint.h>
@@ -74,6 +75,7 @@ typedef struct
     int outdoor_invalid_active;
 
     int occupancy_initialized;
+    int occupancy_invalid_active;
     int confirmed_occupancy;
     int occupancy_candidate;
     unsigned int occupancy_candidate_count;
@@ -85,6 +87,10 @@ typedef struct
 
 static ClassroomFilterState classroom_filter_states[TOTAL_CLASSROOMS];
 static SensorDataBuffer sensor_data_buffer;
+static SensorReading latest_readings[TOTAL_CLASSROOMS];
+static unsigned char latest_reading_valid[TOTAL_CLASSROOMS];
+static atomic_uint room_sequence_begin[TOTAL_CLASSROOMS];
+static atomic_uint room_sequence_end[TOTAL_CLASSROOMS];
 
 
 /* Message pulse code for timer notifications */
@@ -93,12 +99,9 @@ static SensorDataBuffer sensor_data_buffer;
 #define SENSOR_ANOMALY_INVALID_OUTDOOR_PULSE_CODE (_PULSE_CODE_MINAVAIL + 3)
 #define SENSOR_ANOMALY_STUCK_INDOOR_PULSE_CODE (_PULSE_CODE_MINAVAIL + 4)
 #define SENSOR_ANOMALY_STUCK_OUTDOOR_PULSE_CODE (_PULSE_CODE_MINAVAIL + 5)
-#define SENSOR_ANOMALY_STOP_PULSE_CODE (_PULSE_CODE_MINAVAIL + 6)
-
-#define SENSOR_ANOMALY_INVALID_INDOOR_FLAG (1U << 0)
-#define SENSOR_ANOMALY_INVALID_OUTDOOR_FLAG (1U << 1)
-#define SENSOR_ANOMALY_STUCK_INDOOR_FLAG (1U << 2)
-#define SENSOR_ANOMALY_STUCK_OUTDOOR_FLAG (1U << 3)
+#define SENSOR_ANOMALY_STUCK_OCCUPANCY_PULSE_CODE (_PULSE_CODE_MINAVAIL + 6)
+#define SENSOR_ANOMALY_INVALID_OCCUPANCY_PULSE_CODE (_PULSE_CODE_MINAVAIL + 7)
+#define SENSOR_ANOMALY_STOP_PULSE_CODE (_PULSE_CODE_MINAVAIL + 8)
 
 /* Encode building in bits 8-15 and room in bits 0-7 of the pulse value. */
 #define SENSOR_ANOMALY_PAYLOAD_ROOM_SHIFT 8U
@@ -131,6 +134,16 @@ static const SensorAnomalyPulse sensor_anomaly_pulses[] = {
         SENSOR_ANOMALY_STUCK_OUTDOOR_FLAG,
         SENSOR_ANOMALY_STUCK_OUTDOOR_PULSE_CODE,
         "Stuck outdoor temperature sensor"
+    },
+    {
+        SENSOR_ANOMALY_STUCK_OCCUPANCY_FLAG,
+        SENSOR_ANOMALY_STUCK_OCCUPANCY_PULSE_CODE,
+        "Stuck occupancy sensor"
+    },
+    {
+        SENSOR_ANOMALY_INVALID_OCCUPANCY_FLAG,
+        SENSOR_ANOMALY_INVALID_OCCUPANCY_PULSE_CODE,
+        "Invalid occupancy reading"
     }
 };
 
@@ -168,6 +181,14 @@ static void record_building_worker_error(
     if (thread_args != NULL && error_status != 0 && thread_args->status == 0)
     {
         thread_args->status = error_status;
+        if (thread_args->shutdown_requested != NULL)
+        {
+            atomic_store_explicit(
+                thread_args->shutdown_requested,
+                true,
+                memory_order_relaxed
+            );
+        }
     }
 }
 
@@ -408,6 +429,13 @@ int sensor_data_buffer_init(void)
     }
 
     memset(&sensor_data_buffer, 0, sizeof(sensor_data_buffer));
+    memset(latest_readings, 0, sizeof(latest_readings));
+    memset(latest_reading_valid, 0, sizeof(latest_reading_valid));
+    for (size_t i = 0; i < TOTAL_CLASSROOMS; ++i)
+    {
+        atomic_store_explicit(&room_sequence_begin[i], 0U, memory_order_relaxed);
+        atomic_store_explicit(&room_sequence_end[i], 0U, memory_order_relaxed);
+    }
 
     return sensor_data_unlock();
 }
@@ -419,6 +447,22 @@ int sensor_data_buffer_insert(const SensorReading *reading)
         return EINVAL;
     }
 
+    if (reading->building_id < 1 || reading->building_id > TOTAL_BUILDINGS ||
+        reading->room_id < 1 || reading->room_id > ROOMS_PER_BUILDING)
+    {
+        return EINVAL;
+    }
+
+    if (reading->occupancy_valid &&
+        (reading->occupancy < 0 || reading->occupancy > SENSOR_MAX_OCCUPANCY))
+    {
+        return EINVAL;
+    }
+
+    const size_t classroom_index =
+        (size_t)(reading->building_id - 1) * ROOMS_PER_BUILDING +
+        (size_t)(reading->room_id - 1);
+
     int status = sensor_data_lock();
 
     if (status != 0)
@@ -426,7 +470,77 @@ int sensor_data_buffer_insert(const SensorReading *reading)
         return status;
     }
 
-    sensor_data_buffer.entries[sensor_data_buffer.write_position] = *reading;
+    SensorReading stored = *reading;
+    const int complete_reading = reading->occupancy_valid &&
+        reading->indoor_temperature_valid && reading->outdoor_temperature_valid &&
+        reading->occupancy >= 0 && reading->occupancy <= SENSOR_MAX_OCCUPANCY &&
+        reading->confirmed_occupancy >= 0 &&
+        reading->confirmed_occupancy <= SENSOR_MAX_OCCUPANCY &&
+        reading->indoor_temperature >= 10.0f && reading->indoor_temperature <= 40.0f &&
+        reading->outdoor_temperature >= -10.0f && reading->outdoor_temperature <= 50.0f;
+    if (complete_reading)
+    {
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == -1)
+        {
+            status = errno;
+            (void)sensor_data_unlock();
+            return status;
+        }
+        if (now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000L ||
+            (uint64_t)now.tv_sec >
+                (UINT64_MAX - (uint64_t)now.tv_nsec) / UINT64_C(1000000000))
+        {
+            (void)sensor_data_unlock();
+            return EOVERFLOW;
+        }
+        stored.timestamp_ns = (uint64_t)now.tv_sec * UINT64_C(1000000000) +
+            (uint64_t)now.tv_nsec;
+    }
+
+    uint32_t prior = atomic_load_explicit(
+        &room_sequence_begin[classroom_index], memory_order_relaxed);
+    if ((prior & 1U) != 0U)
+    {
+        ++prior;
+    }
+    const uint32_t writing = prior + 1U;
+    const uint32_t complete = prior + 2U;
+    atomic_store_explicit(
+        &room_sequence_begin[classroom_index], writing, memory_order_release);
+
+    stored.room_seq_begin = writing;
+    stored.room_seq_end = prior;
+    if (complete_reading)
+    {
+        stored.room_seq_begin = complete;
+        stored.room_seq_end = complete;
+        latest_readings[classroom_index] = stored;
+    }
+    else
+    {
+        SensorReading stale = latest_readings[classroom_index];
+        stale.building_id = reading->building_id;
+        stale.room_id = reading->room_id;
+        stale.occupancy_valid = reading->occupancy_valid;
+        stale.indoor_temperature_valid = reading->indoor_temperature_valid;
+        stale.outdoor_temperature_valid = reading->outdoor_temperature_valid;
+        stale.indoor_temperature_stuck = reading->indoor_temperature_stuck;
+        stale.outdoor_temperature_stuck = reading->outdoor_temperature_stuck;
+        stale.occupancy_stuck = reading->occupancy_stuck;
+        stale.room_seq_begin = complete;
+        stale.room_seq_end = complete;
+        latest_readings[classroom_index] = stale;
+    }
+    stored.room_seq_begin = complete;
+    stored.room_seq_end = complete;
+    sensor_data_buffer.entries[sensor_data_buffer.write_position] = stored;
+    latest_reading_valid[classroom_index] = 1U;
+    atomic_store_explicit(
+        &room_sequence_end[classroom_index], complete, memory_order_release);
+    atomic_store_explicit(
+        &room_sequence_begin[classroom_index], complete, memory_order_release);
+
     sensor_data_buffer.write_position =
         (sensor_data_buffer.write_position + 1U) %
         SENSOR_RING_BUFFER_CAPACITY;
@@ -499,6 +613,51 @@ int sensor_data_buffer_get_count(unsigned int *count)
     *count = sensor_data_buffer.count;
 
     return sensor_data_unlock();
+}
+
+int sensor_data_buffer_get_latest_snapshot(
+    SensorReading readings[TOTAL_CLASSROOMS])
+{
+    if (readings == NULL)
+    {
+        return EINVAL;
+    }
+
+    int status = sensor_data_lock();
+
+    if (status != 0)
+    {
+        return status;
+    }
+
+    for (size_t i = 0; i < TOTAL_CLASSROOMS; i++)
+    {
+        if (!latest_reading_valid[i])
+        {
+            status = EAGAIN;
+            break;
+        }
+    }
+
+    if (status == 0)
+    {
+        uint32_t begin_sequences[TOTAL_CLASSROOMS];
+        for (size_t i = 0; i < TOTAL_CLASSROOMS; ++i)
+        {
+            begin_sequences[i] = atomic_load_explicit(
+                &room_sequence_begin[i], memory_order_acquire);
+        }
+        memcpy(readings, latest_readings, sizeof(latest_readings));
+        for (size_t i = 0; i < TOTAL_CLASSROOMS; ++i)
+        {
+            readings[i].room_seq_begin = begin_sequences[i];
+            readings[i].room_seq_end = atomic_load_explicit(
+                &room_sequence_end[i], memory_order_acquire);
+        }
+    }
+
+    int unlock_status = sensor_data_unlock();
+    return unlock_status != 0 ? unlock_status : status;
 }
 
 static void add_temperature_sample(
@@ -617,7 +776,7 @@ static int update_occupancy_debounce(
     return state->confirmed_occupancy;
 }
 
-static int apply_classroom_filters(
+int sensor_process_reading(
     SensorReading *reading,
     unsigned int *anomaly_flags)
 {
@@ -626,13 +785,13 @@ static int apply_classroom_filters(
         return EINVAL;
     }
 
+    *anomaly_flags = 0U;
+
     if (reading->building_id < 1 || reading->building_id > TOTAL_BUILDINGS ||
         reading->room_id < 1 || reading->room_id > ROOMS_PER_BUILDING)
     {
         return EINVAL;
     }
-
-    *anomaly_flags = 0U;
 
     int status = sensor_data_lock();
 
@@ -667,6 +826,11 @@ static int apply_classroom_filters(
         }
 
         state->indoor_invalid_active = 1;
+        if (!state->indoor_stuck)
+        {
+            state->indoor_has_last = 0;
+            state->indoor_unchanged_count = 0U;
+        }
     }
 
     if (reading->indoor_temperature_valid)
@@ -692,6 +856,11 @@ static int apply_classroom_filters(
         }
 
         state->outdoor_invalid_active = 1;
+        if (!state->outdoor_stuck)
+        {
+            state->outdoor_has_last = 0;
+            state->outdoor_unchanged_count = 0U;
+        }
     }
 
     if (reading->outdoor_temperature_valid)
@@ -751,17 +920,47 @@ static int apply_classroom_filters(
     {
         reading->outdoor_temperature_stuck = state->outdoor_stuck;
     }
-    reading->confirmed_occupancy = update_occupancy_debounce(
-        reading->occupancy,
-        state
-    );
-    reading->occupancy_stuck = update_int_stuck_state(
-        reading->occupancy,
-        &state->occupancy_has_last,
-        &state->occupancy_last,
-        &state->occupancy_unchanged_count,
-        &state->occupancy_stuck
-    );
+    if (reading->occupancy < 0 || reading->occupancy > SENSOR_MAX_OCCUPANCY)
+    {
+        reading->occupancy_valid = 0;
+        if (!state->occupancy_invalid_active)
+        {
+            *anomaly_flags |= SENSOR_ANOMALY_INVALID_OCCUPANCY_FLAG;
+        }
+        state->occupancy_invalid_active = 1;
+        state->occupancy_candidate_count = 0U;
+        if (!state->occupancy_stuck)
+        {
+            state->occupancy_has_last = 0;
+            state->occupancy_unchanged_count = 0U;
+        }
+        reading->confirmed_occupancy = state->occupancy_initialized
+            ? state->confirmed_occupancy
+            : 0;
+        reading->occupancy_stuck = state->occupancy_stuck;
+    }
+    else
+    {
+        reading->occupancy_valid = 1;
+        state->occupancy_invalid_active = 0;
+        reading->confirmed_occupancy = update_occupancy_debounce(
+            reading->occupancy,
+            state
+        );
+        int was_occupancy_stuck = state->occupancy_stuck;
+        reading->occupancy_stuck = update_int_stuck_state(
+            reading->occupancy,
+            &state->occupancy_has_last,
+            &state->occupancy_last,
+            &state->occupancy_unchanged_count,
+            &state->occupancy_stuck
+        );
+
+        if (!was_occupancy_stuck && reading->occupancy_stuck)
+        {
+            *anomaly_flags |= SENSOR_ANOMALY_STUCK_OCCUPANCY_FLAG;
+        }
+    }
 
     return sensor_data_unlock();
 }
@@ -849,7 +1048,10 @@ static void send_anomaly_pulses(
         return;
     }
 
-    for (int i = 0; i < 4; i++)
+    const size_t anomaly_count =
+        sizeof(sensor_anomaly_pulses) / sizeof(sensor_anomaly_pulses[0]);
+
+    for (size_t i = 0; i < anomaly_count; i++)
     {
         if ((anomaly_flags & sensor_anomaly_pulses[i].flag) == 0U)
         {
@@ -917,7 +1119,10 @@ static void *anomaly_monitor_main(void *arg)
 
         const SensorAnomalyPulse *anomaly = NULL;
 
-        for (int i = 0; i < 4; i++)
+        const size_t anomaly_count =
+            sizeof(sensor_anomaly_pulses) / sizeof(sensor_anomaly_pulses[0]);
+
+        for (size_t i = 0; i < anomaly_count; i++)
         {
             if (pulse.code == sensor_anomaly_pulses[i].pulse_code)
             {
@@ -1137,6 +1342,11 @@ int sensor_module_init(void)
         return 0;
     }
 
+    if (anomaly_monitor_started)
+    {
+        return EBUSY;
+    }
+
     int status = initialize_sensor_data_sync();
 
     if (status != 0)
@@ -1189,6 +1399,12 @@ int sensor_module_init(void)
             );
         }
 
+        if (anomaly_monitor_started)
+        {
+            /* Keep the shared mutex alive while the monitor may still use it. */
+            return status;
+        }
+
         int synchronization_cleanup_status = destroy_sensor_data_sync();
 
         if (synchronization_cleanup_status != 0)
@@ -1216,6 +1432,12 @@ int sensor_module_init(void)
 int sensor_module_shutdown(void)
 {
     int status = stop_anomaly_monitor();
+
+    if (anomaly_monitor_started)
+    {
+        /* A failed join means the monitor may still access shared state. */
+        return status != 0 ? status : EBUSY;
+    }
 
     int sync_status = destroy_sensor_data_sync();
 
@@ -1264,6 +1486,7 @@ void sensor_collect_building(
             15.0f + (sensor_random(seed) % 231) / 10.0f;
 
         readings[room].confirmed_occupancy = readings[room].occupancy;
+        readings[room].occupancy_valid = 1;
         readings[room].indoor_temperature_average = 0.0f;
         readings[room].outdoor_temperature_average = 0.0f;
         readings[room].indoor_temperature_valid =
@@ -1530,7 +1753,7 @@ void *building_sensor_thread(void *arg)
     thread_args->status = 0;
 
     int building_id = thread_args->building_id;
-    volatile sig_atomic_t *shutdown_requested =
+    atomic_bool *shutdown_requested =
         thread_args->shutdown_requested;
     SensorTimingStats timing_stats = {0};
 
@@ -1688,7 +1911,7 @@ void *building_sensor_thread(void *arg)
     print_building_lifecycle(building_id, timer_message);
 
     /* Wait for timer pulses and collect readings */
-    while (!*shutdown_requested)
+    while (!atomic_load_explicit(shutdown_requested, memory_order_relaxed))
     {
         struct _pulse pulse;
 
@@ -1703,7 +1926,7 @@ void *building_sensor_thread(void *arg)
         {
             if (errno == EINTR)
             {
-                if (*shutdown_requested)
+                if (atomic_load_explicit(shutdown_requested, memory_order_relaxed))
                 {
                     break;
                 }
@@ -1722,7 +1945,7 @@ void *building_sensor_thread(void *arg)
             record_timer_release(&timing_stats);
         }
 
-        if (*shutdown_requested)
+        if (atomic_load_explicit(shutdown_requested, memory_order_relaxed))
         {
             break;
         }
@@ -1742,7 +1965,7 @@ void *building_sensor_thread(void *arg)
             for (int room = 0; room < ROOMS_PER_BUILDING; room++)
             {
                 filter_status[room] =
-                    apply_classroom_filters(&readings[room], &anomaly_flags[room]);
+                sensor_process_reading(&readings[room], &anomaly_flags[room]);
 
                 record_building_worker_error(thread_args, filter_status[room]);
 
@@ -1804,7 +2027,7 @@ void *building_sensor_thread(void *arg)
 
                 printf(
                     "[Building %d] Room %d | Occupancy: %d "
-                    "(confirmed: %d, stuck: %s) | "
+                    "(confirmed: %d, valid: %s, stuck: %s) | "
                     "Indoor: %.1f C (avg: %.1f C, valid: %s, stuck: %s) | "
                     "Outdoor: %.1f C (avg: %.1f C, valid: %s, stuck: %s)\n",
 
@@ -1812,6 +2035,7 @@ void *building_sensor_thread(void *arg)
                     readings[room].room_id,
                     readings[room].occupancy,
                     readings[room].confirmed_occupancy,
+                    readings[room].occupancy_valid ? "yes" : "no",
                     readings[room].occupancy_stuck ? "yes" : "no",
                     readings[room].indoor_temperature,
                     readings[room].indoor_temperature_average,

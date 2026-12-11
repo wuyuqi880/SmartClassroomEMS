@@ -4,15 +4,28 @@
 #include <pthread.h>
 #include <signal.h>
 #include <errno.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stdatomic.h>
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <time.h>
 
+#include "publisher.h"
 #include "sensors.h"
+#include "telemetry.h"
 
-static volatile sig_atomic_t shutdown_requested;
+static atomic_bool shutdown_requested;
+
+#if ATOMIC_BOOL_LOCK_FREE != 2
+#error "The signal handler requires lock-free atomic_bool operations"
+#endif
 
 static void handle_shutdown_signal(int signal_number)
 {
     (void)signal_number;
-    shutdown_requested = 1;
+    atomic_store_explicit(&shutdown_requested, true, memory_order_relaxed);
 }
 
 static int install_shutdown_handlers(void)
@@ -38,15 +51,137 @@ static int install_shutdown_handlers(void)
     return 0;
 }
 
-int main(void)
+static int parse_first_sequence(
+    int argc,
+    char *argv[],
+    uint32_t *first_sequence)
+{
+    if (first_sequence == NULL)
+    {
+        return EINVAL;
+    }
+
+    if (argc == 1)
+    {
+        *first_sequence = 1U;
+        return 0;
+    }
+
+    if (argc != 3 || strcmp(argv[1], "--first-seq") != 0 ||
+        argv[2][0] == '\0' || argv[2][0] == '-')
+    {
+        return EINVAL;
+    }
+
+    errno = 0;
+    char *end = NULL;
+    unsigned long parsed = strtoul(argv[2], &end, 10);
+    if (errno == ERANGE || end == argv[2] || *end != '\0' ||
+        parsed == 0UL || parsed > UINT32_MAX)
+    {
+        return ERANGE;
+    }
+
+    *first_sequence = (uint32_t)parsed;
+    return 0;
+}
+
+static int monotonic_now_ns(uint64_t *now_ns)
+{
+    if (now_ns == NULL)
+    {
+        return EINVAL;
+    }
+
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) == -1)
+    {
+        return errno;
+    }
+
+    if (now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000L)
+    {
+        return EINVAL;
+    }
+
+    const uint64_t seconds = (uint64_t)now.tv_sec;
+    const uint64_t nanoseconds = (uint64_t)now.tv_nsec;
+    const uint64_t scale = UINT64_C(1000000000);
+    if (seconds > (UINT64_MAX - nanoseconds) / scale)
+    {
+        return EOVERFLOW;
+    }
+
+    *now_ns = seconds * scale + nanoseconds;
+    return 0;
+}
+
+static void schedule_publisher_retry(uint64_t *retry_at_ns)
+{
+    uint64_t now_ns;
+    if (monotonic_now_ns(&now_ns) != 0)
+    {
+        *retry_at_ns = UINT64_MAX;
+        return;
+    }
+
+    const uint64_t retry_delay_ns = UINT64_C(1000000000);
+    *retry_at_ns = UINT64_MAX - now_ns < retry_delay_ns
+        ? UINT64_MAX
+        : now_ns + retry_delay_ns;
+}
+
+static int sleep_until_next_sample(void)
+{
+    struct timespec delay = {
+        .tv_sec = SENSOR_INTERVAL_MS / 1000,
+        .tv_nsec = (long)(SENSOR_INTERVAL_MS % 1000) * 1000000L
+    };
+
+    while (nanosleep(&delay, &delay) == -1)
+    {
+        if (errno != EINTR)
+        {
+            return errno;
+        }
+
+        if (atomic_load_explicit(&shutdown_requested, memory_order_relaxed))
+        {
+            break;
+        }
+    }
+
+    return 0;
+}
+
+int main(int argc, char *argv[])
 {
     pthread_t building_threads[TOTAL_BUILDINGS];
     BuildingThreadArgs thread_args[TOTAL_BUILDINGS];
     int created_threads = 0;
     int exit_status = 0;
     int all_created_threads_joined = 1;
+    ems_publisher_t publisher = {.coid = -1, .next_seq = 1U};
+    int publisher_open = 0;
+    int sequence_exhausted = 0;
+    uint64_t publisher_retry_at_ns = 0U;
+    unsigned int active_anomalies[TOTAL_CLASSROOMS] = {0U};
+    unsigned int pending_anomalies[TOTAL_CLASSROOMS] = {0U};
+    int last_batch_error = 0;
 
-    int status = install_shutdown_handlers();
+    int status = parse_first_sequence(argc, argv, &publisher.next_seq);
+    if (status != 0)
+    {
+        fprintf(stderr,
+                "Usage: %s [--first-seq positive_uint32] (error %d)\n",
+                argv[0],
+                status);
+        return EXIT_FAILURE;
+    }
+
+    atomic_init(&shutdown_requested, false);
+
+    status = install_shutdown_handlers();
 
     if (status != 0)
     {
@@ -75,7 +210,7 @@ int main(void)
     /* Create one thread for each building */
     for (int i = 0; i < TOTAL_BUILDINGS; i++)
     {
-        if (shutdown_requested)
+        if (atomic_load_explicit(&shutdown_requested, memory_order_relaxed))
         {
             break;
         }
@@ -100,12 +235,198 @@ int main(void)
                 status
             );
 
-            shutdown_requested = 1;
+            atomic_store_explicit(&shutdown_requested, true, memory_order_relaxed);
             exit_status = 1;
             break;
         }
 
         created_threads++;
+    }
+
+    while (!atomic_load_explicit(&shutdown_requested, memory_order_relaxed))
+    {
+        SensorReading snapshot[TOTAL_CLASSROOMS];
+        status = sensor_data_buffer_get_latest_snapshot(snapshot);
+
+        if (status == 0)
+        {
+            uint64_t now_ns;
+            status = monotonic_now_ns(&now_ns);
+            if (status != 0)
+            {
+                fprintf(stderr, "Monotonic clock read failed: %d\n", status);
+                exit_status = 1;
+                atomic_store_explicit(
+                    &shutdown_requested,
+                    true,
+                    memory_order_relaxed
+                );
+                break;
+            }
+
+            if (!publisher_open && !sequence_exhausted &&
+                now_ns >= publisher_retry_at_ns)
+            {
+                if (ems_publisher_open(&publisher, publisher.next_seq) == 0)
+                {
+                    publisher_open = 1;
+                    printf("Sensor publisher connected; next sequence=%u\n",
+                           publisher.next_seq);
+                }
+                else
+                {
+                    int error_status = errno;
+                    fprintf(stderr,
+                            "Sensor publisher connect failed: %d; retrying in 1 s\n",
+                            error_status);
+                    schedule_publisher_retry(&publisher_retry_at_ns);
+                }
+            }
+
+            for (size_t i = 0; i < TOTAL_CLASSROOMS; i++)
+            {
+                const unsigned int current =
+                    sensor_reading_anomaly_flags(&snapshot[i]);
+                pending_anomalies[i] |= current & ~active_anomalies[i];
+                const unsigned int recovered = active_anomalies[i] & ~current;
+                if (recovered != 0U)
+                {
+                    printf("Sensor anomaly recovered: room_id=%u flags=0x%x\n",
+                           (unsigned int)i + 1U,
+                           recovered);
+                }
+                active_anomalies[i] = current;
+            }
+
+            if (publisher_open)
+            {
+                int alert_failed = 0;
+                for (size_t i = 0; i < TOTAL_CLASSROOMS; i++)
+                {
+                    if (pending_anomalies[i] == 0U)
+                    {
+                        continue;
+                    }
+
+                    const int alert_value =
+                        (int)(((uint32_t)i + 1U) << 8) |
+                        (int)pending_anomalies[i];
+                    if (ems_publisher_alert(
+                            publisher.coid,
+                            PULSE_ANOMALY,
+                            alert_value
+                        ) == -1)
+                    {
+                        int error_status = errno;
+                        fprintf(stderr,
+                                "Sensor anomaly alert failed: %d; reconnecting\n",
+                                error_status);
+                        ems_publisher_close(&publisher);
+                        publisher_open = 0;
+                        schedule_publisher_retry(&publisher_retry_at_ns);
+                        alert_failed = 1;
+                        break;
+                    }
+
+                    pending_anomalies[i] = 0U;
+                }
+
+                if (!alert_failed)
+                {
+                    ems_batch_t batch;
+                    status = sensor_build_telemetry_batch(
+                        snapshot,
+                        publisher.next_seq,
+                        &batch
+                    );
+
+                    if (status == 0)
+                    {
+                        const uint32_t sequence = publisher.next_seq;
+                        ems_reply_t reply = {0};
+                        uint64_t rtt_ns = 0U;
+                        int send_status = ems_publisher_send(
+                            &publisher,
+                            &batch,
+                            &reply,
+                            &rtt_ns
+                        );
+
+                        if (send_status == -1)
+                        {
+                            int error_status = errno;
+                            fprintf(stderr,
+                                    "Sensor telemetry transport failed at sequence %u: %d; reconnecting\n",
+                                    sequence,
+                                    error_status);
+                            ems_publisher_close(&publisher);
+                            publisher_open = 0;
+                            schedule_publisher_retry(&publisher_retry_at_ns);
+                        }
+                        else if (reply.status != EMS_OK)
+                        {
+                            fprintf(stderr,
+                                    "Broker rejected sensor batch sequence %u: status=%s (%u)\n",
+                                    sequence,
+                                    ems_status_name(reply.status),
+                                    reply.status);
+                        }
+                        else
+                        {
+                            printf("Sensor batch accepted: sequence=%u rtt_ns=%" PRIu64 "\n",
+                                   sequence,
+                                   rtt_ns);
+                        }
+
+                        if (publisher.next_seq == 0U)
+                        {
+                            fprintf(stderr,
+                                    "Sensor publisher sequence exhausted; no further batches will be sent\n");
+                            sequence_exhausted = 1;
+                            ems_publisher_close(&publisher);
+                            publisher_open = 0;
+                        }
+                    }
+                    else if (status != EAGAIN && status != last_batch_error)
+                    {
+                        fprintf(stderr,
+                                "Sensor batch construction failed: %d; collection continues\n",
+                                status);
+                    }
+
+                    last_batch_error = status;
+                }
+            }
+        }
+        else if (status != EAGAIN)
+        {
+            fprintf(stderr, "Sensor snapshot failed: %d\n", status);
+            exit_status = 1;
+            atomic_store_explicit(
+                &shutdown_requested,
+                true,
+                memory_order_relaxed
+            );
+            break;
+        }
+
+        status = sleep_until_next_sample();
+        if (status != 0)
+        {
+            fprintf(stderr, "Publisher loop sleep failed: %d\n", status);
+            exit_status = 1;
+            atomic_store_explicit(
+                &shutdown_requested,
+                true,
+                memory_order_relaxed
+            );
+            break;
+        }
+    }
+
+    if (publisher_open)
+    {
+        ems_publisher_close(&publisher);
     }
 
     for (int i = 0; i < created_threads; i++)

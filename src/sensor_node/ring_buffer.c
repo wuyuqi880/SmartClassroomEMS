@@ -1,6 +1,6 @@
 #include "ring_buffer.h"
 
 /*
- * Ring buffer implementation will be added
- * in a later commit.
+ * Intentionally empty: the active sensor history and ring operations are
+ * implemented in sensors.c. Do not add a second ring implementation here.
  */

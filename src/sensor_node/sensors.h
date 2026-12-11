@@ -3,6 +3,8 @@
 #define SENSORS_H
 
 #include <signal.h>
+#include <stdatomic.h>
+#include <stdint.h>
 
 #define TOTAL_BUILDINGS 3
 #define ROOMS_PER_BUILDING 5
@@ -10,6 +12,14 @@
 
 #define SENSOR_INTERVAL_MS 100
 #define SENSOR_RING_BUFFER_CAPACITY 64U
+#define SENSOR_MAX_OCCUPANCY 30
+
+#define SENSOR_ANOMALY_INVALID_INDOOR_FLAG (1U << 0)
+#define SENSOR_ANOMALY_INVALID_OUTDOOR_FLAG (1U << 1)
+#define SENSOR_ANOMALY_STUCK_INDOOR_FLAG (1U << 2)
+#define SENSOR_ANOMALY_STUCK_OUTDOOR_FLAG (1U << 3)
+#define SENSOR_ANOMALY_STUCK_OCCUPANCY_FLAG (1U << 4)
+#define SENSOR_ANOMALY_INVALID_OCCUPANCY_FLAG (1U << 5)
 
 #define SENSOR_SYNC_RUN_A_NONE 0
 #define SENSOR_SYNC_RUN_B_MUTEX 1
@@ -33,6 +43,10 @@ typedef struct
     float indoor_temperature;
     float outdoor_temperature;
     int confirmed_occupancy;
+    int occupancy_valid;
+    uint64_t timestamp_ns;
+    uint32_t room_seq_begin;
+    uint32_t room_seq_end;
     float indoor_temperature_average;
     float outdoor_temperature_average;
     int indoor_temperature_valid;
@@ -53,11 +67,18 @@ int sensor_data_buffer_get_recent(
     SensorReading *reading
 );
 int sensor_data_buffer_get_count(unsigned int *count);
+/* Copy one latest reading per classroom in global room order (1 through 15). */
+int sensor_data_buffer_get_latest_snapshot(
+    SensorReading readings[TOTAL_CLASSROOMS]
+);
+
+/* Validate and update one reading's filter state and anomaly flags. */
+int sensor_process_reading(SensorReading *reading, unsigned int *anomaly_flags);
 
 typedef struct
 {
     int building_id;
-    volatile sig_atomic_t *shutdown_requested;
+    atomic_bool *shutdown_requested;
     /* Written by the worker; read by the owner only after pthread_join(). */
     int status;
 
