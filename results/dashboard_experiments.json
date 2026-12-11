@@ -1,0 +1,80 @@
+{
+  "date": "2026-12-11",
+  "baseline_commit": "279366e",
+  "source": "Phase 5 recorded QNX experiment results; not live telemetry",
+  "day": {
+    "actuator_jobs": 1518,
+    "actuator_misses": 0,
+    "actuator_response_ms": {
+      "mean": 0.013407114624505929,
+      "max": 0.051,
+      "min": 0.006
+    },
+    "rtt_n": 303,
+    "rtt_mean_ms": 0.13481649174917493,
+    "rtt_max_ms": 0.36245,
+    "udp_received": 30,
+    "udp_sent": 30,
+    "sensor_jitter_ms": 24.346
+  },
+  "standalone": [
+    {
+      "label": "Semaphore",
+      "jobs": 720,
+      "misses": 411,
+      "mean_ms": 86.03468611111111,
+      "max_ms": 197.117
+    },
+    {
+      "label": "PI mutex",
+      "jobs": 720,
+      "misses": 0,
+      "mean_ms": 2.9516847222222222,
+      "max_ms": 7.514
+    }
+  ],
+  "integrated": [
+    {
+      "label": "A · No sensor lock",
+      "jobs": 298,
+      "misses": 0,
+      "max_ms": 0.084
+    },
+    {
+      "label": "A control · Sensor PI",
+      "jobs": 298,
+      "misses": 0,
+      "max_ms": 0.057
+    },
+    {
+      "label": "B · Semaphore + load",
+      "jobs": 298,
+      "misses": 0,
+      "max_ms": 0.268
+    },
+    {
+      "label": "C · PI + load",
+      "jobs": 298,
+      "misses": 0,
+      "max_ms": 0.027
+    }
+  ],
+  "race": [
+    {
+      "label": "No sensor lock",
+      "begin": 3,
+      "end": 2,
+      "torn": 1,
+      "lamp": 0,
+      "ac": 0
+    },
+    {
+      "label": "Sensor PI mutex",
+      "begin": 4,
+      "end": 4,
+      "torn": 0,
+      "lamp": 1,
+      "ac": 1
+    }
+  ]
+}

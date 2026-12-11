@@ -22,3 +22,11 @@ The raw JSON is available in a collapsed details panel. GenAI is optional, with 
 ## Verification
 
 Phase 6: nine DOM-logic assertions passed (missing data, recorded example, stale state, negative savings, zero baseline, unconfirmed relays, anomaly/invalid counters, incomplete sample, API error). Missing/stale snapshot API checks passed. A new 24-second QNX run delivered three real UDP packets to the receiver. Dashboard HTTP /data returned real QNX telemetry. A 1440 x 1000 Edge screenshot was captured during live reception and visually reviewed. All three QNX processes exited zero. The screenshot is display evidence, not a timing experiment. See local build/phase6_live_20261211_213901 and build/phase6_ui_test.log. GenAI model execution was not tested.
+
+## Dashboard presentation update
+Overview now includes a bounded history chart (temperature, occupancy and energy) from the matching receiver JSONL log. The default path is telemetry.jsonl beside the snapshot; use --history for a different log. Invalid energy samples are omitted and simulation resets split the series. The separate Real-time experiments view reads results/dashboard_experiments.json, derived from Phase 5 actual logs and CSVs; it is explicitly historical, not a live RTT or deadline feed. The optional GenAI panel is collapsed.
+
+For a saved session:
+    python host/dashboard.py --snapshot build/phase5_experiments_20261211_212030/day_normal/latest.json --recorded --web-port 8089
+
+Open http://127.0.0.1:8089/ or http://127.0.0.1:8089/#experiments. Do not use --recorded for a real-time demonstration. The normal live endpoint remains port 8088. All original nine UI assertions and actual recorded API/browser checks passed. No QNX source, protocol, or experimental raw data changed. The presentation update was checked against saved real QNX data; it was not a new end-to-end QNX timing run.
