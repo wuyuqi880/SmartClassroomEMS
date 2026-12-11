@@ -65,6 +65,15 @@ Run the sensor unit checks on the QNX target:
 ./build/x86_64-debug/sensor_node_test
 ```
 
+Build and run the broker-backed invalid-room handoff regression in locking Mode B:
+
+```sh
+make SENSOR_SYNC_MODE=1 sensor_broker_invalid_room_test
+./build/x86_64-debug/sensor_broker_invalid_room_test ./build/x86_64-debug/ipc_security_broker
+```
+
+The regression refuses to run if `ubic_broker` is already registered. It starts its own fresh broker with `--quiet`, seeds valid readings for all fifteen rooms through `sensor_process_reading()` and `sensor_data_buffer_insert()`, publishes and fetches a complete batch, injects an indoor NaN through the same processing/history path, and checks the invalid bit plus retained occupied/temperature values and timestamp after broker fetch. It then processes a valid recovery reading, publishes/fetches again, checks the cleared invalid bit and fresh values/timestamp, and stops and joins its broker process with SIGINT. The test owns the broker's SENSOR_ID and CLIENT_ID sequence streams, so run it alone; Mode A is not supported for this concurrent regression.
+
 With a fresh broker running, the test helper deliberately supplies one invalid indoor temperature, maps the detected sensor anomaly to the existing `PULSE_ANOMALY` alert, and checks that the broker anomaly counter increments:
 
 ```sh
