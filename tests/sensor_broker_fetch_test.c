@@ -6,11 +6,28 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <sys/dispatch.h>
 
-int main(void)
+int main(int argc, char **argv)
 {
+    uint32_t sequence = 1U;
+    if (argc != 1) {
+        if (argc != 3 || strcmp(argv[1], "--first-seq") != 0 ||
+            argv[2][0] == '\0' || argv[2][0] == '-') {
+            fprintf(stderr, "Usage: %s [--first-seq N]\n", argv[0]);
+            return EXIT_FAILURE;
+        }
+        char *end = NULL;
+        errno = 0;
+        unsigned long long value = strtoull(argv[2], &end, 10);
+        if (errno || end == argv[2] || *end || !value || value > UINT32_MAX) {
+            fputs("Invalid first sequence\n", stderr);
+            return EXIT_FAILURE;
+        }
+        sequence = (uint32_t)value;
+    }
     int coid = name_open(BROKER_NAME, 0);
     if (coid < 0)
     {
@@ -25,7 +42,7 @@ int main(void)
         MSG_FETCH_LATEST,
         CLIENT_ID,
         CLIENT_TOKEN,
-        1U,
+        sequence,
         NULL,
         0U
     );
@@ -60,6 +77,8 @@ int main(void)
 
     if (reply.status != EMS_OK || !reply.has_data)
     {
+        if (reply.status == EMS_REPLAY)
+            fputs("Use a fresh isolated broker or --first-seq above its last accepted CLIENT_ID sequence. Do not run with another source-3 client.\n", stderr);
         fprintf(stderr,
                 "FAIL fetch status=%s (%u), has_data=%u\n",
                 ems_status_name(reply.status),

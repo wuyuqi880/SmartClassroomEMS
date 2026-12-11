@@ -123,3 +123,6 @@ After capturing the logs, stop the Sensor Node with Ctrl+C and then stop the bro
 - The publisher's RTT is elapsed `MsgSend` time, not sensor-to-actuator end-to-end latency.
 - Broker alert notifications expose counters/data-ready pulses; alert details remain in broker logs rather than a telemetry fetch response.
 - QNX cross-compilation does not establish QNX runtime behavior; run the target tests and retain logs before reporting results.
+
+### Broker fetch test sequence
+Run sensor_broker_fetch_test with a fresh broker and no other source-3 client. For a retained broker, use --first-seq N where N exceeds the last accepted CLIENT_ID sequence in the broker log. Do not run this test concurrently with the analytics client. The replay rule is unchanged.
