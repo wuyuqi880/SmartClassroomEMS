@@ -130,8 +130,8 @@ int main(void)
     batch.rooms[invalid_index].reserved = UINT8_C(0x02);
     CHECK(submit_and_wait(&batch) == 0);
     CHECK(copied_reserved_bits_match(&batch));
-    CHECK(relay_is((uint32_t)invalid_index + 1U, 1U, 1U));
-    puts("PASS Test D: undefined reserved bit is preserved but does not trigger invalid shutdown");
+    CHECK(relay_is((uint32_t)invalid_index + 1U, 0U, 0U));
+    puts("PASS Test D: undefined reserved bit is preserved and fails closed");
 
     batch.rooms[invalid_index].reserved = 0U;
     batch.rooms[invalid_index].room_temp_mc = 29000;

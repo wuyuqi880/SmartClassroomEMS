@@ -1,4 +1,6 @@
 #define _GNU_SOURCE
+#include <errno.h>
+#include <stdbool.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <time.h>
@@ -15,9 +17,9 @@ typedef struct { uint64_t release_ns, start_ns, finish_ns; } wd_sample_t;
 static wd_sample_t wlog[WD_LOG_MAX];
 static int nwlog;
 static pthread_t wd_tid;
-static atomic_bool wd_run = ATOMIC_VAR_INIT(0);
+static atomic_bool wd_run;
 static int wd_started;
-static atomic_uint wd_alarms = ATOMIC_VAR_INIT(0U);
+static atomic_uint wd_alarms;
 
 /* Every 50 ms: if an actuation request has been pending longer than D1 = 20 ms,
  * count a deadline miss, log it and send PULSE_ALARM to the broker (FR6). */
@@ -35,20 +37,22 @@ static void *watchdog_thread(void *arg) {
         if (next.tv_nsec >= 1000000000L) { next.tv_sec++; next.tv_nsec -= 1000000000L; }
         uint64_t sched = (uint64_t)next.tv_sec * 1000000000ULL + (uint64_t)next.tv_nsec;
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+        if (!atomic_load_explicit(&wd_run, memory_order_acquire)) break;
         uint64_t st = now_ns();
 
         unsigned long long rel = atomic_load(&act_pending_ns);
         if (rel && st - rel > ACT_DEADLINE_NS && rel != last_alarm) {
             last_alarm = rel;
-            unsigned alarm_count = atomic_fetch_add_explicit(
+            unsigned alarm_number = atomic_fetch_add_explicit(
                 &wd_alarms, 1U, memory_order_relaxed) + 1U;
             printf("[watchdog] ALARM actuation pending %.1f ms (D=%.0f ms)\n",
                    (st - rel) / 1e6, ACT_DEADLINE_NS / 1e6);
 #ifdef __QNX__
-            if (coid >= 0 && MsgSendPulse(coid, SIGEV_PULSE_PRIO_INHERIT, PULSE_ALARM, (int)alarm_count) < 0)
+            if (coid >= 0 && MsgSendPulse(coid, SIGEV_PULSE_PRIO_INHERIT, PULSE_ALARM, (int)alarm_number) < 0)
                 perror("[watchdog] MsgSendPulse");
+#else
+            (void)alarm_number;
 #endif
-            (void)alarm_count;
         }
         uint64_t fin = now_ns();
         if (nwlog < WD_LOG_MAX) { wlog[nwlog].release_ns = sched; wlog[nwlog].start_ns = st; wlog[nwlog].finish_ns = fin; nwlog++; }
@@ -60,20 +64,27 @@ static void *watchdog_thread(void *arg) {
 }
 
 int watchdog_start(void) {
-    atomic_store_explicit(&wd_run, 1, memory_order_release);
+    if (wd_started) return EALREADY;
+    nwlog = 0;
+    atomic_init(&wd_alarms, 0U);
+    atomic_init(&wd_run, true);
     int e = act_spawn(&wd_tid, WD_PRIO, watchdog_thread, NULL);
     if (!e) wd_started = 1;
-    else atomic_store_explicit(&wd_run, 0, memory_order_release);
+    else atomic_store_explicit(&wd_run, false, memory_order_release);
     return e;
 }
-void watchdog_stop(void) {
-    if (!wd_started) return;
-    atomic_store_explicit(&wd_run, 0, memory_order_release);
-    pthread_join(wd_tid, NULL);
-    wd_started = 0;
+int watchdog_stop(void) {
+    if (!wd_started) return 0;
+    atomic_store_explicit(&wd_run, false, memory_order_release);
+    int e = pthread_join(wd_tid, NULL);
+    if (!e) wd_started = 0;
+    return e;
 }
-unsigned watchdog_alarms(void) {
-    return atomic_load_explicit(&wd_alarms, memory_order_relaxed);
+unsigned watchdog_alarms(void) { return atomic_load_explicit(&wd_alarms, memory_order_relaxed); }
+
+int watchdog_get_schedule(int *policy, int *priority) {
+    if (!wd_started) return ESRCH;
+    return act_get_thread_schedule(wd_tid, policy, priority);
 }
 
 void watchdog_report(const char *csv_path) {

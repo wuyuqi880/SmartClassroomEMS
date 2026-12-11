@@ -12,16 +12,18 @@
 #define WD_PERIOD_MS     50          /* tau2 period, FR6 */
 #define ACT_DEADLINE_NS  20000000ULL /* D1 = 20 ms, FR5 */
 #define TEMP_LIMIT_MC    24000       /* AC on above 24 C, rule from Sulistiawati et al. */
+#include "../sensor_node/telemetry.h"
+#define ACT_ROOM_INVALID_MASK SENSOR_ROOM_RESERVED_INVALID /* shared bit definition */
 #define ACT_LOG_MAX      4096
 #define WD_LOG_MAX       4096
 
-/* Shared classroom state. Sensors write it, the actuator and publisher read it.
+/* Actuator's copied classroom state. The sensor adapter submits snapshots.
  * seq_begin is incremented before a write and seq_end set after it, so a reader
  * that sees seq_begin != seq_end has caught a torn record. */
 typedef struct {
     uint64_t timestamp_ns;
     int32_t  room_temp_mc, outdoor_temp_mc;
-    uint8_t  occupied, reserved;
+    uint8_t  occupied, reserved; /* preserve protocol validity/stale bits */
     uint32_t seq_begin, seq_end;
 } room_state_t;
 extern room_state_t room_state[ROOM_COUNT];
@@ -35,6 +37,7 @@ typedef enum { LOCK_NONE, LOCK_SEM, LOCK_PI_MUTEX } lock_mode_t;
 uint64_t now_ns(void);                         /* CLOCK_MONOTONIC */
 void     busy_ns(uint64_t ns);
 int      act_spawn(pthread_t *t, int prio, void *(*fn)(void *), void *arg);
+int      act_get_thread_schedule(pthread_t t, int *policy, int *priority);
 
 int      state_lock_init(lock_mode_t mode);
 void     state_lock(void);
@@ -46,10 +49,11 @@ void     actuator_relay(uint32_t room_id, uint8_t *lamp, uint8_t *ac);
 
 int      actuator_init(lock_mode_t mode);
 int      actuator_start(void);
-/* Replace the actuator's room snapshot and trigger one job. The batch is copied. */
+/* Copy and trigger a batch. Invalid/stale rooms and torn records force both relays off. */
 int      actuator_submit_batch(const ems_batch_t *batch, uint64_t release_ns);
 /* Wait until the actuator has applied the job released at release_ns. */
 int      actuator_wait(uint64_t release_ns);
+int      actuator_get_schedule(int *policy, int *priority);
 /* Sensor side, in this order for every sample:
  *   ts = now_ns();  actuator_sample_released(ts);   (sample read)
  *   ... commit the record to room_state under state_lock() ...
@@ -57,11 +61,16 @@ int      actuator_wait(uint64_t release_ns);
 void     actuator_sample_released(uint64_t release_ns);
 void     actuator_trigger(uint64_t release_ns);
 void     actuator_inject_delay_ms(unsigned ms);  /* delay injection test (FR6) */
-void     actuator_stop(void);
+int      actuator_stop(void);
+int      actuator_destroy(void);
+#ifdef ACTUATOR_TESTING
+void     actuator_test_fail_init_stage(int stage);
+#endif
 void     actuator_report(const char *csv_path);
 
 int      watchdog_start(void);
-void     watchdog_stop(void);
+int      watchdog_stop(void);
 unsigned watchdog_alarms(void);
+int      watchdog_get_schedule(int *policy, int *priority);
 void     watchdog_report(const char *csv_path);
 #endif

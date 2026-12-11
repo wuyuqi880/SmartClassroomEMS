@@ -8,6 +8,8 @@
  *   --out DIR               directory for actuator.csv and watchdog.csv (default .)
  *   --selftest              table-driven check of the decision rule (FR4)       */
 #include <semaphore.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,13 +19,13 @@
 #include "actuator.h"
 
 static sem_t semL, semH;
-static volatile int run = 1;
+static atomic_bool run;
 
 static void *publisher_thread(void *a) {      /* priority 25: holds the lock 10 ms */
     (void)a;
     while (1) {
         sem_wait(&semL);
-        if (!run) break;
+        if (!atomic_load_explicit(&run, memory_order_acquire)) break;
         state_lock();
         busy_ns(10000000ULL);
         state_unlock();
@@ -34,7 +36,7 @@ static void *fault_load_thread(void *a) {     /* priority 30: 150 ms CPU burst *
     (void)a;
     while (1) {
         sem_wait(&semH);
-        if (!run) break;
+        if (!atomic_load_explicit(&run, memory_order_acquire)) break;
         busy_ns(150000000ULL);
     }
     return NULL;
@@ -66,6 +68,7 @@ static void commit_sample(uint64_t ts, int n) {   /* sensor stand-in: write all 
         r->occupied = (uint8_t)(((n / 10) + i) % 3 != 0);
         r->room_temp_mc = 22000 + ((n + i * 7) % 9) * 600;
         r->outdoor_temp_mc = 31000;
+        r->reserved = 0U;
         r->seq_end = r->seq_begin;
     }
     state_unlock();
@@ -74,6 +77,9 @@ static void commit_sample(uint64_t ts, int n) {   /* sensor stand-in: write all 
 int main(int argc, char **argv) {
     lock_mode_t mode = LOCK_PI_MUTEX; int inversion = 0, delay = 0, seconds = 144;
     const char *out = "."; char p1[512], p2[512];
+    int rc = 1, actuator_ready = 0, actuator_running = 0, watchdog_running = 0;
+    int semL_ready = 0, semH_ready = 0, publisher_running = 0, fault_running = 0;
+    pthread_t tp, tf;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest")) return selftest();
         else if (!strcmp(argv[i], "--lock") && i + 1 < argc) {
@@ -94,17 +100,40 @@ int main(int argc, char **argv) {
            mode == LOCK_NONE ? "none" : mode == LOCK_SEM ? "semaphore" : "PTHREAD_PRIO_INHERIT mutex",
            inversion, delay, seconds, out);
 
-    if (actuator_init(mode)) { perror("actuator_init"); return 1; }
-    sem_init(&semL, 0, 0); sem_init(&semH, 0, 0);
+    atomic_init(&run, true);
+    int e = actuator_init(mode);
+    if (e) { fprintf(stderr, "actuator_init: %s\n", strerror(e)); goto cleanup; }
+    actuator_ready = 1;
+    if (sem_init(&semL, 0, 0) != 0) { fprintf(stderr, "sem_init semL: %s\n", strerror(errno)); goto cleanup; }
+    semL_ready = 1;
+    if (sem_init(&semH, 0, 0) != 0) { fprintf(stderr, "sem_init semH: %s\n", strerror(errno)); goto cleanup; }
+    semH_ready = 1;
 
     struct sched_param sp = { .sched_priority = 40 };       /* sensor stand-in, Table 6 */
-    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp))
-        fprintf(stderr, "[demo] could not set main thread to priority 40\n");
+    e = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    if (e) { fprintf(stderr, "[demo] SCHED_FIFO priority 40 required: %s\n", strerror(e)); goto cleanup; }
+    int actual_policy, actual_priority;
+    e = pthread_getschedparam(pthread_self(), &actual_policy, &sp);
+    actual_priority = sp.sched_priority;
+    if (e || actual_policy != SCHED_FIFO || actual_priority != 40) {
+        fprintf(stderr, "[demo] sensor stand-in scheduling verification failed\n");
+        goto cleanup;
+    }
 
-    pthread_t tp, tf;
-    if (inversion) { act_spawn(&tp, 25, publisher_thread, NULL); act_spawn(&tf, 30, fault_load_thread, NULL); }
-    if (actuator_start()) { perror("actuator_start"); return 1; }
-    if (watchdog_start()) { perror("watchdog_start"); return 1; }
+    if (inversion) {
+        e = act_spawn(&tp, 25, publisher_thread, NULL);
+        if (e) goto scheduling_failure;
+        publisher_running = 1;
+        e = act_spawn(&tf, 30, fault_load_thread, NULL);
+        if (e) goto scheduling_failure;
+        fault_running = 1;
+    }
+    e = actuator_start();
+    if (e) goto scheduling_failure;
+    actuator_running = 1;
+    e = watchdog_start();
+    if (e) goto scheduling_failure;
+    watchdog_running = 1;
 
     long period_ms = inversion ? 200 : 100;      /* fault load period is 200 ms */
     struct timespec next; clock_gettime(CLOCK_MONOTONIC, &next);
@@ -122,12 +151,26 @@ int main(int argc, char **argv) {
         while (next.tv_nsec >= 1000000000L) { next.tv_sec++; next.tv_nsec -= 1000000000L; }
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
     }
-    run = 0;
-    if (inversion) { sem_post(&semL); sem_post(&semH); pthread_join(tp, NULL); pthread_join(tf, NULL); }
-    usleep(100000);
-    watchdog_stop();
-    actuator_stop();
-    actuator_report(p1);
-    watchdog_report(p2);
-    return 0;
+    rc = 0;
+cleanup:
+    atomic_store_explicit(&run, false, memory_order_release);
+    if (publisher_running) sem_post(&semL);
+    if (fault_running) sem_post(&semH);
+    if (publisher_running) { e = pthread_join(tp, NULL); if (e) { fprintf(stderr, "publisher join: %s\n", strerror(e)); rc = 1; } }
+    if (fault_running) { e = pthread_join(tf, NULL); if (e) { fprintf(stderr, "fault-load join: %s\n", strerror(e)); rc = 1; } }
+    if (watchdog_running) { e = watchdog_stop(); if (e) { fprintf(stderr, "watchdog join: %s\n", strerror(e)); rc = 1; } }
+    if (actuator_running) { e = actuator_stop(); if (e) { fprintf(stderr, "actuator join: %s\n", strerror(e)); rc = 1; } }
+    if (actuator_ready) {
+        if (actuator_running && !rc) actuator_report(p1);
+        if (watchdog_running && !rc) watchdog_report(p2);
+        e = actuator_destroy();
+        if (e) { fprintf(stderr, "actuator cleanup: %s\n", strerror(e)); rc = 1; }
+    }
+    if (semH_ready && sem_destroy(&semH) != 0) rc = 1;
+    if (semL_ready && sem_destroy(&semL) != 0) rc = 1;
+    return rc;
+
+scheduling_failure:
+    fprintf(stderr, "[demo] requested SCHED_FIFO scheduling unavailable: %s\n", strerror(e));
+    goto cleanup;
 }

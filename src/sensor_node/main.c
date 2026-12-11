@@ -15,6 +15,7 @@
 #include "publisher.h"
 #include "sensors.h"
 #include "telemetry.h"
+#include "actuator_adapter.h"
 #include "actuator.h"
 
 static atomic_bool shutdown_requested;
@@ -216,7 +217,12 @@ int main(int argc, char *argv[])
     if (status != 0)
     {
         fprintf(stderr, "Actuator thread start failed: %d\n", status);
-        sensor_module_shutdown();
+        int cleanup_status = actuator_destroy();
+        if (cleanup_status != 0)
+            fprintf(stderr, "Actuator cleanup failed: %d\n", cleanup_status);
+        cleanup_status = sensor_module_shutdown();
+        if (cleanup_status != 0)
+            fprintf(stderr, "Sensor module cleanup failed: %d\n", cleanup_status);
         return 1;
     }
 
@@ -224,8 +230,15 @@ int main(int argc, char *argv[])
     if (status != 0)
     {
         fprintf(stderr, "Watchdog thread start failed: %d\n", status);
-        actuator_stop();
-        sensor_module_shutdown();
+        int stop_status = actuator_stop();
+        if (stop_status != 0)
+            fprintf(stderr, "Actuator thread join failed: %d\n", stop_status);
+        int destroy_status = actuator_destroy();
+        if (destroy_status != 0)
+            fprintf(stderr, "Actuator cleanup failed: %d\n", destroy_status);
+        int sensor_cleanup_status = sensor_module_shutdown();
+        if (sensor_cleanup_status != 0)
+            fprintf(stderr, "Sensor module cleanup failed: %d\n", sensor_cleanup_status);
         return 1;
     }
 
@@ -292,37 +305,19 @@ int main(int argc, char *argv[])
             ems_batch_t batch;
             const uint32_t local_sequence = publisher.next_seq == 0U
                 ? 1U : publisher.next_seq;
-            status = sensor_build_telemetry_batch(
+            const uint64_t release_ns = now_ns;
+            status = sensor_actuator_process_snapshot(
                 snapshot,
                 local_sequence,
+                release_ns,
                 &batch
             );
             if (status != 0)
             {
-                fprintf(stderr, "Actuator input batch construction failed: %d\n", status);
+                fprintf(stderr, "Sensor-to-actuator processing failed: %d\n", status);
                 exit_status = 1;
                 atomic_store_explicit(&shutdown_requested, true, memory_order_relaxed);
                 break;
-            }
-
-            const uint64_t release_ns = now_ns;
-            status = actuator_submit_batch(&batch, release_ns);
-            if (status == 0)
-            {
-                status = actuator_wait(release_ns);
-            }
-            if (status != 0)
-            {
-                fprintf(stderr, "Actuator processing failed: %d\n", status);
-                exit_status = 1;
-                atomic_store_explicit(&shutdown_requested, true, memory_order_relaxed);
-                break;
-            }
-            for (size_t i = 0; i < ROOM_COUNT; i++)
-            {
-                actuator_relay(batch.rooms[i].room_id,
-                               &batch.rooms[i].lamp_on,
-                               &batch.rooms[i].ac_on);
             }
 
             if (!publisher_open && !sequence_exhausted &&
@@ -501,10 +496,30 @@ int main(int argc, char *argv[])
         }
     }
 
-    watchdog_stop();
-    actuator_stop();
-    actuator_report(NULL);
-    watchdog_report(NULL);
+    status = watchdog_stop();
+    if (status != 0)
+    {
+        fprintf(stderr, "Watchdog thread join failed: %d\n", status);
+        exit_status = 1;
+    }
+    int actuator_join_status = actuator_stop();
+    if (actuator_join_status != 0)
+    {
+        fprintf(stderr, "Actuator thread join failed: %d\n", actuator_join_status);
+        exit_status = 1;
+    }
+    if (status == 0 && actuator_join_status == 0)
+    {
+        actuator_report(NULL);
+        watchdog_report(NULL);
+    }
+    int actuator_cleanup_status = actuator_destroy();
+    if (actuator_cleanup_status != 0)
+    {
+        fprintf(stderr, "Actuator synchronization cleanup failed: %d\n",
+                actuator_cleanup_status);
+        exit_status = 1;
+    }
 
     if (all_created_threads_joined)
     {
