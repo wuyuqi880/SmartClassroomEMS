@@ -89,3 +89,13 @@ $(OUT)/analytics_fault_test: tests/analytics_fault_test.c $(COMMON) $(HEADERS)
 clean: clean_analytics_fault
 clean_analytics_fault:
 	rm -f $(OUT)/analytics_fault_test
+# Standalone actuator timing harness (separate from the three-process system)
+.PHONY: actuator_demo clean_actuator_demo
+all: $(OUT)/actuator_demo
+actuator_demo: $(OUT)/actuator_demo
+$(OUT)/actuator_demo: src/actuator_ctrl/actuator_demo.c $(ACTUATOR_SOURCES) src/actuator_ctrl/actuator.h src/sensor_node/telemetry.h src/sensor_node/sensors.h $(HEADERS)
+	mkdir -p $(OUT)
+	$(CC) $(SENSOR_CFLAGS) -o $@ src/actuator_ctrl/actuator_demo.c $(ACTUATOR_SOURCES)
+clean: clean_actuator_demo
+clean_actuator_demo:
+	rm -f $(OUT)/actuator_demo

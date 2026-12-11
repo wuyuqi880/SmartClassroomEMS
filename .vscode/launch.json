@@ -1,50 +1,204 @@
 {
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "type": "qnx-gdb",
-      "request": "launch",
-      "name": "QNX: ipc_security_broker",
-      "gdb": "gdb",
-      "program": "${workspaceFolder}/build/x86_64-debug/ipc_security_broker",
-      "remotePath": "ipc_security_broker",
-      "qnxtarget": "default",
-      "upload": true,
-      "stopAtEntry": false
-    },
-    {
-      "type": "qnx-gdb",
-      "request": "launch",
-      "name": "QNX: ipc_test_client",
-      "gdb": "gdb",
-      "program": "${workspaceFolder}/build/x86_64-debug/ipc_test_client",
-      "remotePath": "ipc_test_client",
-      "qnxtarget": "default",
-      "upload": true,
-      "stopAtEntry": false
-    },
-    {
-      "type": "qnx-gdb",
-      "request": "launch",
-      "name": "QNX: ipc_event_test",
-      "gdb": "gdb",
-      "program": "${workspaceFolder}/build/x86_64-debug/ipc_event_test",
-      "remotePath": "ipc_event_test",
-      "qnxtarget": "default",
-      "upload": true,
-      "stopAtEntry": false
-    },
-    {
-      "type": "qnx-gdb",
-      "request": "launch",
-      "name": "QNX: SmartClassroomEMS",
-      "gdb": "gdb",
-      "program": "${command:qnx.autodetectBinary}",
-      "remotePath": "SmartClassroomEMS",
-      "qnxtarget": "default",
-      "upload": true,
-      "stopAtEntry": true,
-      "preLaunchTask": "${defaultBuildTask}"
-    }
-  ]
+    "version":  "0.2.0",
+    "configurations":  [
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: ipc_security_broker",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_security_broker",
+                               "remotePath":  "ipc_security_broker",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: ipc_test_client",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_test_client",
+                               "remotePath":  "ipc_test_client",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: ipc_event_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_event_test",
+                               "remotePath":  "ipc_event_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: SmartClassroomEMS",
+                               "gdb":  "gdb",
+                               "program":  "${command:qnx.autodetectBinary}",
+                               "remotePath":  "SmartClassroomEMS",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  true,
+                               "preLaunchTask":  "${defaultBuildTask}"
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: sensor_node",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/sensor_node",
+                               "remotePath":  "sensor_node",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: telemetry_genai_client",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/telemetry_genai_client",
+                               "remotePath":  "telemetry_genai_client",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: ipc_integration_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_integration_test",
+                               "remotePath":  "ipc_integration_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: ipc_disconnect_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_disconnect_test",
+                               "remotePath":  "ipc_disconnect_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: sensor_node_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/sensor_node_test",
+                               "remotePath":  "sensor_node_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: sensor_broker_fetch_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/sensor_broker_fetch_test",
+                               "remotePath":  "sensor_broker_fetch_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: sensor_anomaly_injection_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/sensor_anomaly_injection_test",
+                               "remotePath":  "sensor_anomaly_injection_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: sensor_broker_invalid_room_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/sensor_broker_invalid_room_test",
+                               "remotePath":  "sensor_broker_invalid_room_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: actuator_validity_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/actuator_validity_test",
+                               "remotePath":  "actuator_validity_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: sensor_actuator_handoff_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/sensor_actuator_handoff_test",
+                               "remotePath":  "sensor_actuator_handoff_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: actuator_integration_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/actuator_integration_test",
+                               "remotePath":  "actuator_integration_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: analytics_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/analytics_test",
+                               "remotePath":  "analytics_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: analytics_fault_test",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/analytics_fault_test",
+                               "remotePath":  "analytics_fault_test",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           },
+                           {
+                               "type":  "qnx-gdb",
+                               "request":  "launch",
+                               "name":  "QNX: actuator_demo",
+                               "gdb":  "gdb",
+                               "program":  "${workspaceFolder}/build/x86_64-debug/actuator_demo",
+                               "remotePath":  "actuator_demo",
+                               "qnxtarget":  "default",
+                               "upload":  true,
+                               "stopAtEntry":  false
+                           }
+                       ]
 }

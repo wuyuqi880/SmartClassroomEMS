@@ -16,10 +16,13 @@ Team protocol agreement and integration, real concurrency load tests, priority i
 Development note: event registration uses MsgRegisterEvent on the client, MsgVerifyEvent and MsgDeliverEvent on the server, and MsgUnregisterEvent during client cleanup.
 
 ## Sensor and actuator integration
-The Sensor Node and Member 2 actuator/watchdog now run in one process. Each sensor snapshot is converted to an EMS batch, processed by the actuator, and published with the resulting lamp and AC relay states. See [sensor module notes](src/sensor_node/README.md) and [integration handoff](docs/integration_handoff.md). The telemetry analytics client remains pending. The integrated build has not yet been verified on the QNX target.
+The Sensor Node and Member 2 actuator/watchdog now run in one process. Each sensor snapshot is converted to an EMS batch, processed by the actuator, and published with the resulting lamp and AC relay states. See [sensor module notes](src/sensor_node/README.md) and [integration handoff](docs/integration_handoff.md). The analytics client, UDP receiver and independent host dashboard are now included in the final integration branch. Cross-build is not runtime verification.
 
 ## Team collaboration
-See [team workflow](docs/team_workflow.md) for branch assignments and integration notes. Integration changes are on the `feature/actuator` branch until reviewed and merged.
+See [team workflow](docs/team_workflow.md) for branch assignments and integration notes. Final integration takes place on `integration/final-system` with original member branches retained.
 
 ## Member 3 — Phase 6
 Alert forwarding, publisher interface with monotonic IPC round-trip timing, explicit broker worker scheduling and graceful shutdown, integration and forced-disconnect test programs are implemented. See [Phase 6 integration and test plan](docs/ipc_phase6.md). All five targets cross-compiled successfully. The revised standalone integration and forced-disconnect tests passed on QNX. All 100 data-ready notifications were received; mean RTT 0.114660 ms, maximum RTT 1.946666 ms. See [runtime evidence](results/ipc_phase6_runtime.md) and [RTT samples](results/ipc_rtt_100.csv). Full-system timing, concurrent-load and graceful-shutdown verification remain pending.
+
+## Integrated system build
+On Windows initialize the installed QNX SDP environment, then run make all from the repository root. Deploy the three production binaries to the same QNX target: ipc_security_broker, sensor_node, telemetry_genai_client. Run the Python receiver and dashboard on the host. See module READMEs and docs/final_integration_status.md. Use an isolated fresh broker for each security/regression scenario, since tests share source IDs and sequence tracking.
