@@ -4,6 +4,10 @@ The `actuator.c` and `watchdog.c` modules are linked into `sensor_node`, so they
 
 The integrated sensor node initializes the actuator with a `PTHREAD_PRIO_INHERIT` state mutex. The sensor module retains its own independently configured history lock (`SENSOR_SYNC_MODE`). The snapshot handoff copies data between the two protected states; neither lock is held while sending IPC.
 
+Actuator and watchdog thread creation requires `SCHED_FIFO` at their configured priorities. Attribute and create errors are returned to startup and stop the module; there is no default-scheduler fallback.
+
+The actuator preserves `ems_room_t.reserved` when copying a batch. Reserved bit 0 marks invalid/stale sensor data; a zero timestamp or a torn `seq_begin`/`seq_end` pair is also treated as unusable. The agreed fail-safe is to force both lamp and AC off for that room. No separate in-process anomaly message is required: the same room validity state that drives the sensor anomaly reporting controls actuation.
+
 ## Build
 
 From the repository root, `make sensor_node` or `make all` builds the integrated executable at `build/x86_64-debug/sensor_node` using QNX SDP 8.0 `qcc`.
@@ -15,6 +19,10 @@ make -f Makefile.actuator
 ```
 
 The standalone harness remains the measurement tool for Run A/B/C lock comparisons and delay injection. It uses stand-in producer, publisher, and fault-load threads; those results should not be described as full-system measurements.
+
+## Integrated checks
+
+Build `make actuator_integration_test`. With a fresh broker running and no other `SENSOR_ID` publisher active, run `./build/x86_64-debug/actuator_integration_test`. It seeds a telemetry batch, checks scheduling policy and priority, exercises the same sensor-to-actuator adapter used by `sensor_node` under normal and delayed operation, tests valid/invalid/stale/torn room behavior and room ID mapping, injects a 60 ms actuator delay, and confirms the watchdog alarm counter advances at the broker. It also checks injected partial initialization failures and clean stop/reinitialization. Restart the broker before the test because it starts publisher and client sequences at 1.
 
 ## Runtime behavior
 

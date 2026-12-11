@@ -3,6 +3,7 @@
 #include <stdatomic.h>
 #include <errno.h>
 #include <stdio.h>
+#include <sched.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@ static struct {
     pthread_mutex_t m;                 /* signalling mutex, protects the pending flag only */
     pthread_cond_t  c;
     int      pending, stop, started;
+    int      mutex_ready, cond_ready;
     uint64_t release_ns;
     uint64_t completed_release_ns;
     uint32_t overwritten;
@@ -36,18 +38,32 @@ uint64_t now_ns(void) {
 void busy_ns(uint64_t ns) { uint64_t e = now_ns() + ns; while (now_ns() < e) { } }
 
 int act_spawn(pthread_t *t, int prio, void *(*fn)(void *), void *arg) {
+    if (!t || !fn) return EINVAL;
     pthread_attr_t a; struct sched_param sp; int e;
     memset(&sp, 0, sizeof sp); sp.sched_priority = prio;
-    pthread_attr_init(&a);
-    pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED);
-    pthread_attr_setschedpolicy(&a, SCHED_FIFO);
-    pthread_attr_setschedparam(&a, &sp);
-    e = pthread_create(t, &a, fn, arg);
+    e = pthread_attr_init(&a);
     if (e) {
-        fprintf(stderr, "[rt] SCHED_FIFO priority %d refused (%s), using default scheduling\n", prio, strerror(e));
-        e = pthread_create(t, NULL, fn, arg);
+        fprintf(stderr, "[rt] pthread_attr_init failed for SCHED_FIFO priority %d (%s)\n",
+                prio, strerror(e));
+        return e;
     }
-    pthread_attr_destroy(&a);
+    if ((e = pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED)) == 0 &&
+        (e = pthread_attr_setschedpolicy(&a, SCHED_FIFO)) == 0 &&
+        (e = pthread_attr_setschedparam(&a, &sp)) == 0) {
+        e = pthread_create(t, &a, fn, arg);
+    }
+    int destroy_status = pthread_attr_destroy(&a);
+    if (destroy_status)
+        fprintf(stderr, "[rt] pthread_attr_destroy failed (%s)\n", strerror(destroy_status));
+    if (e) fprintf(stderr, "[rt] SCHED_FIFO priority %d required; thread creation failed (%s)\n", prio, strerror(e));
+    return e;
+}
+
+int act_get_thread_schedule(pthread_t t, int *policy, int *priority) {
+    if (!policy || !priority) return EINVAL;
+    struct sched_param sp;
+    int e = pthread_getschedparam(t, policy, &sp);
+    if (!e) *priority = sp.sched_priority;
     return e;
 }
 
@@ -55,16 +71,52 @@ int act_spawn(pthread_t *t, int prio, void *(*fn)(void *), void *arg) {
 static lock_mode_t lmode;
 static sem_t lsem;
 static pthread_mutex_t lmutex;
+static int state_lock_ready;
+static void report_cleanup_error(const char *operation, int status) {
+    if (status) fprintf(stderr, "[actuator] %s failed: %s\n", operation, strerror(status));
+}
+#ifdef ACTUATOR_TESTING
+static int test_fail_init_stage;
+void actuator_test_fail_init_stage(int stage) { test_fail_init_stage = stage; }
+#endif
+
+static int state_lock_destroy(void) {
+    if (!state_lock_ready) return 0;
+    int e = 0;
+    if (lmode == LOCK_SEM) e = sem_destroy(&lsem) == 0 ? 0 : errno;
+    else if (lmode == LOCK_PI_MUTEX) e = pthread_mutex_destroy(&lmutex);
+    if (!e) state_lock_ready = 0;
+    return e;
+}
 
 int state_lock_init(lock_mode_t mode) {
+    if (mode != LOCK_NONE && mode != LOCK_SEM && mode != LOCK_PI_MUTEX) return EINVAL;
+    if (state_lock_ready) return EALREADY;
     pthread_mutexattr_t a; int e = 0;
     lmode = mode;
-    if (mode == LOCK_SEM) return sem_init(&lsem, 0, 1);
+    if (mode == LOCK_NONE) { state_lock_ready = 1; return 0; }
+    if (mode == LOCK_SEM) {
+        if (sem_init(&lsem, 0, 1) != 0) return errno;
+        state_lock_ready = 1;
+        return 0;
+    }
     if (mode == LOCK_PI_MUTEX) {
-        pthread_mutexattr_init(&a);
-        e = pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT);   /* set explicitly */
-        if (!e) e = pthread_mutex_init(&lmutex, &a);
-        pthread_mutexattr_destroy(&a);
+        e = pthread_mutexattr_init(&a);
+        if (e) return e;
+        e = pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT);
+        int mutex_initialized = 0;
+        if (!e) {
+            e = pthread_mutex_init(&lmutex, &a);
+            mutex_initialized = e == 0;
+        }
+        int destroy_status = pthread_mutexattr_destroy(&a);
+        report_cleanup_error("state mutex attribute destroy", destroy_status);
+        if (!e) e = destroy_status;
+        if (mutex_initialized) state_lock_ready = 1;
+        if (e && mutex_initialized) {
+            int cleanup_status = state_lock_destroy();
+            report_cleanup_error("state mutex rollback", cleanup_status);
+        }
     }
     return e;
 }
@@ -82,7 +134,9 @@ void act_decide(uint8_t occupied, int32_t temp_mc, uint8_t *lamp, uint8_t *ac) {
     *ac = (occupied && temp_mc > TEMP_LIMIT_MC) ? 1 : 0;
 }
 void actuator_relay(uint32_t room_id, uint8_t *lamp, uint8_t *ac) {
+    if (!lamp || !ac) return;
     uint32_t index = room_id == 0U ? 0U : (room_id - 1U) % ROOM_COUNT;
+    if (!g.mutex_ready) { *lamp = 0U; *ac = 0U; return; }
     pthread_mutex_lock(&g.m);
     *lamp = g.relay[index].lamp; *ac = g.relay[index].ac;
     pthread_mutex_unlock(&g.m);
@@ -90,15 +144,67 @@ void actuator_relay(uint32_t room_id, uint8_t *lamp, uint8_t *ac) {
 
 int actuator_init(lock_mode_t mode) {
     int e;
+#ifdef ACTUATOR_TESTING
+    const int injected_failure = test_fail_init_stage;
+    test_fail_init_stage = 0;
+#endif
+    if (g.mutex_ready || g.cond_ready || state_lock_ready) return EALREADY;
     memset(&g, 0, sizeof g);
     memset(room_state, 0, sizeof room_state);
     atomic_store(&act_pending_ns, 0);
-    if ((e = state_lock_init(mode))) return e;
-    if ((e = pthread_mutex_init(&g.m, NULL))) return e;
-    return pthread_cond_init(&g.c, NULL);
+    if ((e = state_lock_init(mode))) {
+        report_cleanup_error("state lock rollback", state_lock_destroy());
+        return e;
+    }
+#ifdef ACTUATOR_TESTING
+    if (injected_failure == 1) {
+        report_cleanup_error("state lock rollback", state_lock_destroy());
+        report_cleanup_error("initialization rollback", actuator_destroy());
+        return EIO;
+    }
+#endif
+    if ((e = pthread_mutex_init(&g.m, NULL))) {
+        report_cleanup_error("state lock rollback", state_lock_destroy());
+        report_cleanup_error("initialization rollback", actuator_destroy());
+        return e;
+    }
+    g.mutex_ready = 1;
+#ifdef ACTUATOR_TESTING
+    if (injected_failure == 2) {
+        int mutex_status = pthread_mutex_destroy(&g.m);
+        if (!mutex_status) g.mutex_ready = 0;
+        report_cleanup_error("signalling mutex rollback", mutex_status);
+        report_cleanup_error("state lock rollback", state_lock_destroy());
+        report_cleanup_error("initialization rollback", actuator_destroy());
+        return EIO;
+    }
+    if (injected_failure == 3) {
+        int mutex_status = pthread_mutex_destroy(&g.m);
+        if (!mutex_status) g.mutex_ready = 0;
+        report_cleanup_error("signalling mutex rollback", mutex_status);
+        report_cleanup_error("state lock rollback", state_lock_destroy());
+        report_cleanup_error("initialization rollback", actuator_destroy());
+        return EIO;
+    }
+#endif
+    if ((e = pthread_cond_init(&g.c, NULL))) {
+        int mutex_status = pthread_mutex_destroy(&g.m);
+        if (!mutex_status) g.mutex_ready = 0;
+        report_cleanup_error("signalling mutex rollback", mutex_status);
+        report_cleanup_error("state lock rollback", state_lock_destroy());
+        report_cleanup_error("initialization rollback", actuator_destroy());
+        return e;
+    }
+    g.cond_ready = 1;
+    return 0;
 }
 
-void actuator_inject_delay_ms(unsigned ms) { g.delay_ms = ms; }
+void actuator_inject_delay_ms(unsigned ms) {
+    if (!g.mutex_ready) return;
+    pthread_mutex_lock(&g.m);
+    g.delay_ms = ms;
+    pthread_mutex_unlock(&g.m);
+}
 
 void actuator_sample_released(uint64_t release_ns) { atomic_store(&act_pending_ns, release_ns); }
 
@@ -118,10 +224,13 @@ static void *actuator_thread(void *arg) {
         pthread_mutex_lock(&g.m);
         while (!g.pending && !g.stop) pthread_cond_wait(&g.c, &g.m);
         if (g.stop) { pthread_mutex_unlock(&g.m); break; }
-        uint64_t rel = g.release_ns; g.pending = 0;
+        uint64_t rel = g.release_ns;
+        unsigned delay_ms = g.delay_ms;
+        g.delay_ms = 0;
+        g.pending = 0;
         pthread_mutex_unlock(&g.m);
 
-        if (g.delay_ms) { unsigned d = g.delay_ms; g.delay_ms = 0; usleep(d * 1000u); }
+        if (delay_ms) usleep(delay_ms * 1000u);
 
         uint64_t st = now_ns();
         state_lock();                                   /* copy all 15 records under the lock */
@@ -129,8 +238,15 @@ static void *actuator_thread(void *arg) {
         state_unlock();
         uint32_t torn = 0;
         for (int i = 0; i < ROOM_COUNT; i++) {
-            if (snap[i].seq_begin != snap[i].seq_end) torn++;
-            act_decide(snap[i].occupied, snap[i].room_temp_mc, &decisions[i].lamp, &decisions[i].ac);
+            const int consistent = snap[i].seq_begin == snap[i].seq_end;
+            if (!consistent) torn++;
+            const int valid = snap[i].timestamp_ns != 0U &&
+                (snap[i].reserved & ACT_ROOM_INVALID_MASK) == 0U &&
+                (snap[i].reserved & (uint8_t)~ACT_ROOM_INVALID_MASK) == 0U;
+            if (valid && consistent)
+                act_decide(snap[i].occupied, snap[i].room_temp_mc, &decisions[i].lamp, &decisions[i].ac);
+            else
+                decisions[i].lamp = decisions[i].ac = 0U;
         }
         uint64_t fin = now_ns();
 
@@ -152,13 +268,19 @@ static void *actuator_thread(void *arg) {
 }
 
 int actuator_start(void) {
+    if (!g.mutex_ready || !g.cond_ready || g.started) return EINVAL;
     int e = act_spawn(&g.tid, ACT_PRIO, actuator_thread, NULL);
     if (!e) g.started = 1;
     return e;
 }
 
+int actuator_get_schedule(int *policy, int *priority) {
+    if (!g.started) return ESRCH;
+    return act_get_thread_schedule(g.tid, policy, priority);
+}
+
 int actuator_submit_batch(const ems_batch_t *batch, uint64_t release_ns) {
-    if (!batch || release_ns == 0U) return EINVAL;
+    if (!g.started || !batch || release_ns == 0U) return EINVAL;
 
     room_state_t next[ROOM_COUNT];
     for (int i = 0; i < ROOM_COUNT; i++) {
@@ -168,6 +290,7 @@ int actuator_submit_batch(const ems_batch_t *batch, uint64_t release_ns) {
         next[i].room_temp_mc = room->room_temp_mc;
         next[i].outdoor_temp_mc = room->outdoor_temp_mc;
         next[i].occupied = room->occupied;
+        next[i].reserved = room->reserved;
         next[i].seq_begin = room->seq_begin;
         next[i].seq_end = room->seq_end;
     }
@@ -181,7 +304,7 @@ int actuator_submit_batch(const ems_batch_t *batch, uint64_t release_ns) {
 }
 
 int actuator_wait(uint64_t release_ns) {
-    if (release_ns == 0U) return EINVAL;
+    if (!g.started || release_ns == 0U) return EINVAL;
     int e = pthread_mutex_lock(&g.m);
     if (e) return e;
     while (g.completed_release_ns < release_ns && !g.stop) {
@@ -193,11 +316,21 @@ int actuator_wait(uint64_t release_ns) {
     return e;
 }
 
-void actuator_stop(void) {
-    if (!g.started) return;
+int actuator_stop(void) {
+    if (!g.started) return 0;
     pthread_mutex_lock(&g.m); g.stop = 1; pthread_cond_signal(&g.c); pthread_mutex_unlock(&g.m);
-    pthread_join(g.tid, NULL);
-    g.started = 0;
+    int e = pthread_join(g.tid, NULL);
+    if (!e) g.started = 0;
+    return e;
+}
+
+int actuator_destroy(void) {
+    if (g.started) return EBUSY;
+    int e = 0;
+    if (g.cond_ready) { e = pthread_cond_destroy(&g.c); if (!e) g.cond_ready = 0; }
+    if (!e && g.mutex_ready) { e = pthread_mutex_destroy(&g.m); if (!e) g.mutex_ready = 0; }
+    if (!e) e = state_lock_destroy();
+    return e;
 }
 
 void actuator_report(const char *csv_path) {

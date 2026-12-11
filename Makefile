@@ -9,13 +9,14 @@ COMMON = src/common/crc32.c src/ipc_security_broker/validate.c
 HEADERS = include/protocol.h include/config.h
 SENSOR_SUPPORT_SOURCES = src/sensor_node/sensors.c src/sensor_node/telemetry.c src/common/publisher.c src/common/crc32.c src/ipc_security_broker/validate.c
 ACTUATOR_SOURCES = src/actuator_ctrl/actuator.c src/actuator_ctrl/watchdog.c
-SENSOR_SOURCES = src/sensor_node/main.c $(SENSOR_SUPPORT_SOURCES) $(ACTUATOR_SOURCES)
-.PHONY: all clean sensor_node sensor_node_test sensor_anomaly_injection_test sensor_broker_fetch_test
-all: $(OUT)/ipc_security_broker $(OUT)/ipc_test_client $(OUT)/ipc_event_test $(OUT)/ipc_integration_test $(OUT)/ipc_disconnect_test $(OUT)/sensor_node $(OUT)/sensor_node_test $(OUT)/sensor_broker_fetch_test $(OUT)/sensor_anomaly_injection_test
+SENSOR_SOURCES = src/sensor_node/main.c src/sensor_node/actuator_adapter.c $(SENSOR_SUPPORT_SOURCES) $(ACTUATOR_SOURCES)
+.PHONY: all clean sensor_node sensor_node_test sensor_anomaly_injection_test sensor_broker_fetch_test actuator_integration_test
+all: $(OUT)/ipc_security_broker $(OUT)/ipc_test_client $(OUT)/ipc_event_test $(OUT)/ipc_integration_test $(OUT)/ipc_disconnect_test $(OUT)/sensor_node $(OUT)/sensor_node_test $(OUT)/sensor_broker_fetch_test $(OUT)/sensor_anomaly_injection_test $(OUT)/actuator_integration_test
 sensor_node: $(OUT)/sensor_node
 sensor_node_test: $(OUT)/sensor_node_test
 sensor_anomaly_injection_test: $(OUT)/sensor_anomaly_injection_test
 sensor_broker_fetch_test: $(OUT)/sensor_broker_fetch_test
+actuator_integration_test: $(OUT)/actuator_integration_test
 $(OUT)/ipc_security_broker: src/ipc_security_broker/main.c $(COMMON) $(HEADERS)
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ src/ipc_security_broker/main.c $(COMMON)
@@ -31,7 +32,7 @@ $(OUT)/ipc_integration_test: tests/ipc_integration_test.c src/common/publisher.c
 $(OUT)/ipc_disconnect_test: tests/ipc_disconnect_test.c src/common/publisher.c include/publisher.h $(COMMON) $(HEADERS)
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ tests/ipc_disconnect_test.c src/common/publisher.c $(COMMON)
-$(OUT)/sensor_node: $(SENSOR_SOURCES) src/sensor_node/sensors.h src/sensor_node/telemetry.h src/actuator_ctrl/actuator.h $(HEADERS) include/publisher.h
+$(OUT)/sensor_node: $(SENSOR_SOURCES) src/sensor_node/sensors.h src/sensor_node/telemetry.h src/sensor_node/actuator_adapter.h src/actuator_ctrl/actuator.h $(HEADERS) include/publisher.h
 	mkdir -p $(OUT)
 	$(CC) $(SENSOR_CFLAGS) -o $@ $(SENSOR_SOURCES)
 $(OUT)/sensor_node_test: tests/sensor_node_test.c src/sensor_node/sensors.c src/sensor_node/telemetry.c src/sensor_node/sensors.h src/sensor_node/telemetry.h $(HEADERS)
@@ -43,5 +44,8 @@ $(OUT)/sensor_broker_fetch_test: tests/sensor_broker_fetch_test.c src/common/crc
 $(OUT)/sensor_anomaly_injection_test: tests/sensor_anomaly_injection_test.c $(SENSOR_SUPPORT_SOURCES) src/sensor_node/sensors.h src/sensor_node/telemetry.h $(HEADERS) include/publisher.h
 	mkdir -p $(OUT)
 	$(CC) $(SENSOR_CFLAGS) -o $@ tests/sensor_anomaly_injection_test.c $(SENSOR_SUPPORT_SOURCES)
+$(OUT)/actuator_integration_test: tests/actuator_integration_test.c src/sensor_node/actuator_adapter.c src/sensor_node/telemetry.c $(ACTUATOR_SOURCES) src/common/publisher.c $(COMMON) src/actuator_ctrl/actuator.h src/sensor_node/actuator_adapter.h src/sensor_node/sensors.h include/publisher.h $(HEADERS)
+	mkdir -p $(OUT)
+	$(CC) $(SENSOR_CFLAGS) -DACTUATOR_TESTING -o $@ tests/actuator_integration_test.c src/sensor_node/actuator_adapter.c src/sensor_node/telemetry.c $(ACTUATOR_SOURCES) src/common/publisher.c $(COMMON)
 clean:
-	rm -f $(OUT)/ipc_security_broker $(OUT)/ipc_test_client $(OUT)/ipc_event_test $(OUT)/ipc_integration_test $(OUT)/ipc_disconnect_test $(OUT)/sensor_node $(OUT)/sensor_node_test $(OUT)/sensor_broker_fetch_test $(OUT)/sensor_anomaly_injection_test
+	rm -f $(OUT)/ipc_security_broker $(OUT)/ipc_test_client $(OUT)/ipc_event_test $(OUT)/ipc_integration_test $(OUT)/ipc_disconnect_test $(OUT)/sensor_node $(OUT)/sensor_node_test $(OUT)/sensor_broker_fetch_test $(OUT)/sensor_anomaly_injection_test $(OUT)/actuator_integration_test
