@@ -58,6 +58,8 @@ typedef struct
 {
     int building_id;
     volatile sig_atomic_t *shutdown_requested;
+    /* Written by the worker; read by the owner only after pthread_join(). */
+    int status;
 
 } BuildingThreadArgs;
 

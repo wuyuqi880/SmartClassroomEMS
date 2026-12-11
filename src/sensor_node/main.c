@@ -82,6 +82,7 @@ int main(void)
 
         thread_args[i].building_id = i + 1;
         thread_args[i].shutdown_requested = &shutdown_requested;
+        thread_args[i].status = 0;
 
         status = pthread_create(
             &building_threads[i],
@@ -120,6 +121,18 @@ int main(void)
                 status
             );
             all_created_threads_joined = 0;
+            exit_status = 1;
+            continue;
+        }
+
+        if (thread_args[i].status != 0)
+        {
+            fprintf(
+                stderr,
+                "Building %d sensor worker failed: %d\n",
+                i + 1,
+                thread_args[i].status
+            );
             exit_status = 1;
         }
     }

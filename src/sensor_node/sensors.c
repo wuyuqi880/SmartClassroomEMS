@@ -161,6 +161,16 @@ static void report_sensor_error(const char *operation, int error_status)
     }
 }
 
+static void record_building_worker_error(
+    BuildingThreadArgs *thread_args,
+    int error_status)
+{
+    if (thread_args != NULL && error_status != 0 && thread_args->status == 0)
+    {
+        thread_args->status = error_status;
+    }
+}
+
 static void print_sensor_anomaly(
     const char *description,
     int building_id,
@@ -1517,6 +1527,7 @@ void *building_sensor_thread(void *arg)
 
     BuildingThreadArgs *thread_args =
         (BuildingThreadArgs *)arg;
+    thread_args->status = 0;
 
     int building_id = thread_args->building_id;
     volatile sig_atomic_t *shutdown_requested =
@@ -1526,12 +1537,14 @@ void *building_sensor_thread(void *arg)
     if (building_id < 1 || building_id > TOTAL_BUILDINGS)
     {
         report_sensor_error("Building sensor building ID", EINVAL);
+        record_building_worker_error(thread_args, EINVAL);
         return NULL;
     }
 
     if (shutdown_requested == NULL)
     {
         report_sensor_error("Building sensor shutdown flag", EINVAL);
+        record_building_worker_error(thread_args, EINVAL);
         print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
@@ -1546,6 +1559,7 @@ void *building_sensor_thread(void *arg)
             building_id
         );
         report_sensor_error(operation, sensor_module_init_status);
+        record_building_worker_error(thread_args, sensor_module_init_status);
         print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
@@ -1559,6 +1573,7 @@ void *building_sensor_thread(void *arg)
     {
         int error_status = errno;
         report_sensor_error("ChannelCreate building sensor", error_status);
+        record_building_worker_error(thread_args, error_status);
         print_sensor_timing_summary(building_id, &timing_stats);
         return NULL;
     }
@@ -1576,6 +1591,7 @@ void *building_sensor_thread(void *arg)
     {
         int error_status = errno;
         report_sensor_error("ConnectAttach building sensor", error_status);
+        record_building_worker_error(thread_args, error_status);
 
         if (ChannelDestroy(chid) == -1)
         {
@@ -1606,6 +1622,7 @@ void *building_sensor_thread(void *arg)
     {
         int error_status = errno;
         report_sensor_error("timer_create building sensor", error_status);
+        record_building_worker_error(thread_args, error_status);
 
         if (ConnectDetach(coid) == -1)
         {
@@ -1634,6 +1651,7 @@ void *building_sensor_thread(void *arg)
     {
         int error_status = errno;
         report_sensor_error("timer_settime building sensor", error_status);
+        record_building_worker_error(thread_args, error_status);
 
         if (timer_delete(timer_id) == -1)
         {
@@ -1656,6 +1674,7 @@ void *building_sensor_thread(void *arg)
 
     unsigned int seed =
         (unsigned int)time(NULL) + (unsigned int)building_id * 1000U;
+    int print_mutex_unlock_failed = 0;
 
     SensorReading readings[ROOMS_PER_BUILDING];
 
@@ -1692,7 +1711,9 @@ void *building_sensor_thread(void *arg)
                 continue;
             }
 
-            report_sensor_error("MsgReceivePulse building sensor", errno);
+            int error_status = errno;
+            report_sensor_error("MsgReceivePulse building sensor", error_status);
+            record_building_worker_error(thread_args, error_status);
             break;
         }
 
@@ -1723,11 +1744,14 @@ void *building_sensor_thread(void *arg)
                 filter_status[room] =
                     apply_classroom_filters(&readings[room], &anomaly_flags[room]);
 
+                record_building_worker_error(thread_args, filter_status[room]);
+
                 if (filter_status[room] == 0)
                 {
                     send_anomaly_pulses(&readings[room], anomaly_flags[room]);
                     buffer_status[room] =
                         sensor_data_buffer_insert(&readings[room]);
+                    record_building_worker_error(thread_args, buffer_status[room]);
                 }
                 else
                 {
@@ -1745,6 +1769,7 @@ void *building_sensor_thread(void *arg)
                     building_id,
                     print_lock_status
                 );
+                record_building_worker_error(thread_args, print_lock_status);
                 continue;
             }
 
@@ -1809,6 +1834,8 @@ void *building_sensor_thread(void *arg)
                     building_id,
                     print_unlock_status
                 );
+                record_building_worker_error(thread_args, print_unlock_status);
+                print_mutex_unlock_failed = 1;
                 break;
             }
         }
@@ -1818,20 +1845,29 @@ void *building_sensor_thread(void *arg)
     /* Clean up resources if the receive loop exits */
     if (timer_delete(timer_id) == -1)
     {
-        report_sensor_error("timer_delete building sensor", errno);
+        int error_status = errno;
+        report_sensor_error("timer_delete building sensor", error_status);
+        record_building_worker_error(thread_args, error_status);
     }
 
     if (ConnectDetach(coid) == -1)
     {
-        report_sensor_error("ConnectDetach building sensor", errno);
+        int error_status = errno;
+        report_sensor_error("ConnectDetach building sensor", error_status);
+        record_building_worker_error(thread_args, error_status);
     }
 
     if (ChannelDestroy(chid) == -1)
     {
-        report_sensor_error("ChannelDestroy building sensor", errno);
+        int error_status = errno;
+        report_sensor_error("ChannelDestroy building sensor", error_status);
+        record_building_worker_error(thread_args, error_status);
     }
 
-    print_sensor_timing_summary(building_id, &timing_stats);
+    if (!print_mutex_unlock_failed)
+    {
+        print_sensor_timing_summary(building_id, &timing_stats);
+    }
 
     return NULL;
 }
