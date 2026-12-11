@@ -44,6 +44,7 @@ typedef struct
     float outdoor_temperature;
     int confirmed_occupancy;
     int occupancy_valid;
+    /* Timestamp of the latest complete valid snapshot; zero means none exists. */
     uint64_t timestamp_ns;
     uint32_t room_seq_begin;
     uint32_t room_seq_end;

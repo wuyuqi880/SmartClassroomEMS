@@ -471,11 +471,16 @@ int sensor_data_buffer_insert(const SensorReading *reading)
     }
 
     SensorReading stored = *reading;
-    const int complete_reading = reading->occupancy_valid &&
-        reading->indoor_temperature_valid && reading->outdoor_temperature_valid &&
+    const int complete_reading = reading->occupancy_valid == 1 &&
+        reading->indoor_temperature_valid == 1 &&
+        reading->outdoor_temperature_valid == 1 &&
+        reading->indoor_temperature_stuck == 0 &&
+        reading->outdoor_temperature_stuck == 0 &&
+        reading->occupancy_stuck == 0 &&
         reading->occupancy >= 0 && reading->occupancy <= SENSOR_MAX_OCCUPANCY &&
         reading->confirmed_occupancy >= 0 &&
         reading->confirmed_occupancy <= SENSOR_MAX_OCCUPANCY &&
+        /* Ordered range comparisons reject NaN and both infinities. */
         reading->indoor_temperature >= 10.0f && reading->indoor_temperature <= 40.0f &&
         reading->outdoor_temperature >= -10.0f && reading->outdoor_temperature <= 50.0f;
     if (complete_reading)

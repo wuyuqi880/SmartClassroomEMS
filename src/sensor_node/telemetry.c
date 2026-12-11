@@ -8,9 +8,15 @@
 _Static_assert(TOTAL_CLASSROOMS == ROOM_COUNT,
                "Sensor room count must match the shared protocol");
 
+/* Ordered bounds reject NaN and positive or negative infinity. */
+static int temperature_in_range(float temperature_c, float minimum, float maximum)
+{
+    return temperature_c >= minimum && temperature_c <= maximum;
+}
+
 static int temperature_to_milli_celsius(float temperature_c, int32_t *out)
 {
-    if (out == NULL || !(temperature_c >= -10.0f && temperature_c <= 50.0f))
+    if (out == NULL || !temperature_in_range(temperature_c, -10.0f, 50.0f))
     {
         return ERANGE;
     }
@@ -25,7 +31,7 @@ static int indoor_temperature_to_milli_celsius(
     float temperature_c,
     int32_t *out)
 {
-    if (out == NULL || !(temperature_c >= 10.0f && temperature_c <= 40.0f))
+    if (out == NULL || !temperature_in_range(temperature_c, 10.0f, 40.0f))
     {
         return ERANGE;
     }
@@ -59,28 +65,36 @@ int sensor_build_telemetry_batch(
             return EINVAL;
         }
 
-        const int room_valid = reading->occupancy_valid &&
-            reading->indoor_temperature_valid && reading->outdoor_temperature_valid &&
-            reading->occupancy >= 0 && reading->occupancy <= SENSOR_MAX_OCCUPANCY &&
+        const int indoor_temperature_valid =
+            reading->indoor_temperature_valid == 1 &&
+            reading->indoor_temperature_stuck == 0 &&
+            temperature_in_range(reading->indoor_temperature, 10.0f, 40.0f);
+        const int outdoor_temperature_valid =
+            reading->outdoor_temperature_valid == 1 &&
+            reading->outdoor_temperature_stuck == 0 &&
+            temperature_in_range(reading->outdoor_temperature, -10.0f, 50.0f);
+        const int occupancy_valid = reading->occupancy_valid == 1 &&
+            reading->occupancy_stuck == 0 &&
+            reading->occupancy >= 0 &&
+            reading->occupancy <= SENSOR_MAX_OCCUPANCY &&
+            reading->confirmed_occupancy >= 0 &&
+            reading->confirmed_occupancy <= SENSOR_MAX_OCCUPANCY;
+        const int room_valid = occupancy_valid &&
+            indoor_temperature_valid && outdoor_temperature_valid &&
+            reading->timestamp_ns != 0U;
+        const int retained_snapshot_available = reading->timestamp_ns != 0U &&
+            reading->occupancy >= 0 &&
+            reading->occupancy <= SENSOR_MAX_OCCUPANCY &&
             reading->confirmed_occupancy >= 0 &&
             reading->confirmed_occupancy <= SENSOR_MAX_OCCUPANCY &&
-            reading->indoor_temperature >= 10.0f &&
-            reading->indoor_temperature <= 40.0f &&
-            reading->outdoor_temperature >= -10.0f &&
-            reading->outdoor_temperature <= 50.0f &&
-            reading->timestamp_ns != 0U;
-        if (reading->confirmed_occupancy < 0 ||
-            reading->confirmed_occupancy > SENSOR_MAX_OCCUPANCY)
-        {
-            return ERANGE;
-        }
+            temperature_in_range(reading->indoor_temperature, 10.0f, 40.0f) &&
+            temperature_in_range(reading->outdoor_temperature, -10.0f, 50.0f);
 
         ems_room_t *room = &candidate.rooms[i];
-        room->timestamp_ns = reading->timestamp_ns;
         room->room_id = (uint32_t)i + 1U;
         room->seq_begin = reading->room_seq_begin;
         room->seq_end = reading->room_seq_end;
-        if (room_valid)
+        if (room_valid || retained_snapshot_available)
         {
             int status = indoor_temperature_to_milli_celsius(
                 reading->indoor_temperature, &room->room_temp_mc);
@@ -88,33 +102,19 @@ int sensor_build_telemetry_batch(
             status = temperature_to_milli_celsius(
                 reading->outdoor_temperature, &room->outdoor_temp_mc);
             if (status != 0) return status;
-            room->reserved = 0U;
+            room->timestamp_ns = reading->timestamp_ns;
+            room->occupied = reading->confirmed_occupancy > 0 ? 1U : 0U;
         }
         else
         {
-            if (reading->timestamp_ns == 0U)
-            {
-                room->room_temp_mc = 0;
-                room->outdoor_temp_mc = 0;
-                room->occupied = 0U;
-                room->reserved = SENSOR_ROOM_RESERVED_INVALID;
-            }
-            else
-            {
-                /* The snapshot contains the prior complete valid values. */
-                int status = indoor_temperature_to_milli_celsius(
-                    reading->indoor_temperature, &room->room_temp_mc);
-                if (status != 0) return status;
-                status = temperature_to_milli_celsius(
-                    reading->outdoor_temperature, &room->outdoor_temp_mc);
-                if (status != 0) return status;
-                room->occupied = reading->confirmed_occupancy > 0 ? 1U : 0U;
-                room->reserved = SENSOR_ROOM_RESERVED_INVALID;
-            }
+            /* No trustworthy retained snapshot is available for this room. */
+            room->timestamp_ns = 0U;
+            room->room_temp_mc = 0;
+            room->outdoor_temp_mc = 0;
+            room->occupied = 0U;
         }
 
-        if (room_valid)
-            room->occupied = reading->confirmed_occupancy > 0 ? 1U : 0U;
+        room->reserved = room_valid ? 0U : SENSOR_ROOM_RESERVED_INVALID;
         /* Actuator decisions belong to Member 2; sensor batches report off. */
         room->lamp_on = 0U;
         room->ac_on = 0U;
