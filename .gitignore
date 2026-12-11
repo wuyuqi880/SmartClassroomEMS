@@ -36,3 +36,5 @@ Thumbs.db
 
 # Local IDE settings
 .settings/
+# Local course delivery files and personal cover information
+/Final_Delivery/
