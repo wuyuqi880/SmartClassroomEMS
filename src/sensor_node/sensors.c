@@ -616,6 +616,12 @@ static int apply_classroom_filters(
         return EINVAL;
     }
 
+    if (reading->building_id < 1 || reading->building_id > TOTAL_BUILDINGS ||
+        reading->room_id < 1 || reading->room_id > ROOMS_PER_BUILDING)
+    {
+        return EINVAL;
+    }
+
     *anomaly_flags = 0U;
 
     int status = sensor_data_lock();
@@ -625,9 +631,9 @@ static int apply_classroom_filters(
         return status;
     }
 
-    int state_index =
-        (reading->building_id - 1) * ROOMS_PER_BUILDING +
-        (reading->room_id - 1);
+    const size_t state_index =
+        (size_t)(reading->building_id - 1) * ROOMS_PER_BUILDING +
+        (size_t)(reading->room_id - 1);
     ClassroomFilterState *state = &classroom_filter_states[state_index];
 
     reading->indoor_temperature_valid =
@@ -1227,6 +1233,12 @@ void sensor_collect_building(
     SensorReading readings[ROOMS_PER_BUILDING],
     unsigned int *seed)
 {
+    if (building_id < 1 || building_id > TOTAL_BUILDINGS ||
+        readings == NULL || seed == NULL)
+    {
+        return;
+    }
+
     for (int room = 0; room < ROOMS_PER_BUILDING; room++)
     {
         readings[room].building_id = building_id;
@@ -1260,6 +1272,11 @@ void sensor_collect_building(
 void sensor_collect_all(
     SensorReading readings[TOTAL_CLASSROOMS])
 {
+    if (readings == NULL)
+    {
+        return;
+    }
+
     unsigned int seed = (unsigned int)time(NULL);
 
     int index = 0;
@@ -1287,6 +1304,11 @@ void sensor_collect_all(
 void sensor_display_readings(
     SensorReading readings[TOTAL_CLASSROOMS])
 {
+    if (readings == NULL)
+    {
+        return;
+    }
+
     printf("\n===== CLASSROOM SENSOR READINGS =====\n");
 
     for (int i = 0; i < TOTAL_CLASSROOMS; i++)
@@ -1500,6 +1522,12 @@ void *building_sensor_thread(void *arg)
     volatile sig_atomic_t *shutdown_requested =
         thread_args->shutdown_requested;
     SensorTimingStats timing_stats = {0};
+
+    if (building_id < 1 || building_id > TOTAL_BUILDINGS)
+    {
+        report_sensor_error("Building sensor building ID", EINVAL);
+        return NULL;
+    }
 
     if (shutdown_requested == NULL)
     {
