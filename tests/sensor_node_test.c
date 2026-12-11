@@ -92,6 +92,27 @@ static int test_collection_and_batch(void)
     readings[1].room_id = readings[0].room_id;
     CHECK(sensor_build_telemetry_batch(readings, 78U, &batch) == EINVAL);
     readings[1].room_id = 2;
+
+    const SensorReading retained_room2 = readings[1];
+    SensorReading invalid_indoor = make_reading(1, 2);
+    invalid_indoor.indoor_temperature = NAN;
+    unsigned int invalid_flags = 0U;
+    CHECK(sensor_process_reading(&invalid_indoor, &invalid_flags) == 0);
+    CHECK(!invalid_indoor.indoor_temperature_valid);
+    CHECK(sensor_data_buffer_insert(&invalid_indoor) == 0);
+    CHECK(sensor_data_buffer_get_latest_snapshot(readings) == 0);
+    CHECK(!readings[1].indoor_temperature_valid);
+    CHECK(readings[1].indoor_temperature == retained_room2.indoor_temperature);
+    CHECK(readings[1].outdoor_temperature == retained_room2.outdoor_temperature);
+    CHECK(readings[1].confirmed_occupancy == retained_room2.confirmed_occupancy);
+    CHECK(readings[1].timestamp_ns == retained_room2.timestamp_ns);
+    CHECK(sensor_build_telemetry_batch(readings, 78U, &batch) == 0);
+    CHECK(batch.rooms[1].reserved == SENSOR_ROOM_RESERVED_INVALID);
+    CHECK(batch.rooms[1].timestamp_ns == retained_room2.timestamp_ns);
+    CHECK(batch.rooms[1].room_temp_mc == retained_room2.indoor_temperature * 1000.0f);
+    CHECK(batch.rooms[1].outdoor_temp_mc == retained_room2.outdoor_temperature * 1000.0f);
+
+    /* Direct malformed-input checks supplement the normal sensor/history flow. */
     readings[1].indoor_temperature = NAN;
     readings[1].indoor_temperature_valid = 0;
     CHECK(sensor_build_telemetry_batch(readings, 78U, &batch) == 0);
@@ -101,6 +122,239 @@ static int test_collection_and_batch(void)
     CHECK(sensor_build_telemetry_batch(readings, 78U, &batch) == 0);
     CHECK(batch.rooms[1].reserved == SENSOR_ROOM_RESERVED_INVALID);
     CHECK(sensor_build_telemetry_batch(readings, 0U, &batch) == EINVAL);
+    return 0;
+}
+
+enum
+{
+    TEMP_FAULT_KEEP = 0,
+    TEMP_FAULT_NAN,
+    TEMP_FAULT_POSITIVE_INFINITY,
+    TEMP_FAULT_NEGATIVE_INFINITY,
+    TEMP_FAULT_BELOW_RANGE,
+    TEMP_FAULT_ABOVE_RANGE
+};
+
+typedef struct
+{
+    size_t room_index;
+    int indoor_fault;
+    int outdoor_fault;
+} TemperatureFaultCase;
+
+static float temperature_fault_value(int fault, int indoor_sensor)
+{
+    switch (fault)
+    {
+        case TEMP_FAULT_NAN: return NAN;
+        case TEMP_FAULT_POSITIVE_INFINITY: return INFINITY;
+        case TEMP_FAULT_NEGATIVE_INFINITY: return -INFINITY;
+        case TEMP_FAULT_BELOW_RANGE: return -11.0f;
+        case TEMP_FAULT_ABOVE_RANGE: return indoor_sensor ? 41.0f : 51.0f;
+        default: return 0.0f;
+    }
+}
+
+static int test_invalid_sensor_snapshot_retention(void)
+{
+    static const TemperatureFaultCase cases[] = {
+        {0U, TEMP_FAULT_NAN, TEMP_FAULT_KEEP},
+        {1U, TEMP_FAULT_KEEP, TEMP_FAULT_NAN},
+        {2U, TEMP_FAULT_POSITIVE_INFINITY, TEMP_FAULT_KEEP},
+        {3U, TEMP_FAULT_NEGATIVE_INFINITY, TEMP_FAULT_KEEP},
+        {4U, TEMP_FAULT_KEEP, TEMP_FAULT_POSITIVE_INFINITY},
+        {5U, TEMP_FAULT_KEEP, TEMP_FAULT_NEGATIVE_INFINITY},
+        {6U, TEMP_FAULT_BELOW_RANGE, TEMP_FAULT_KEEP},
+        {7U, TEMP_FAULT_ABOVE_RANGE, TEMP_FAULT_KEEP},
+        {8U, TEMP_FAULT_KEEP, TEMP_FAULT_BELOW_RANGE},
+        {9U, TEMP_FAULT_KEEP, TEMP_FAULT_ABOVE_RANGE},
+        {10U, TEMP_FAULT_NAN, TEMP_FAULT_POSITIVE_INFINITY}
+    };
+
+    SensorReading baseline[TOTAL_CLASSROOMS];
+    SensorReading snapshot[TOTAL_CLASSROOMS];
+    ems_batch_t batch;
+    CHECK(sensor_data_buffer_init() == 0);
+
+    for (size_t i = 0; i < TOTAL_CLASSROOMS; ++i)
+    {
+        SensorReading reading = make_reading(
+            (int)(i / ROOMS_PER_BUILDING) + 1,
+            (int)(i % ROOMS_PER_BUILDING) + 1);
+        reading.occupancy = (int)(i % 10U);
+        reading.indoor_temperature = 20.0f + (float)i;
+        reading.outdoor_temperature = 10.0f + (float)i;
+        unsigned int flags = 0U;
+        CHECK(sensor_process_reading(&reading, &flags) == 0);
+        CHECK(reading.indoor_temperature_valid);
+        CHECK(reading.outdoor_temperature_valid);
+        CHECK(sensor_data_buffer_insert(&reading) == 0);
+    }
+    CHECK(sensor_data_buffer_get_latest_snapshot(baseline) == 0);
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+    {
+        const TemperatureFaultCase *test_case = &cases[c];
+        const SensorReading *previous = &baseline[test_case->room_index];
+        const int building_id = (int)(test_case->room_index / ROOMS_PER_BUILDING) + 1;
+        const int room_id = (int)(test_case->room_index % ROOMS_PER_BUILDING) + 1;
+        SensorReading reading = make_reading(building_id, room_id);
+        reading.occupancy = previous->occupancy;
+        reading.confirmed_occupancy = previous->confirmed_occupancy;
+        reading.indoor_temperature = previous->indoor_temperature;
+        reading.outdoor_temperature = previous->outdoor_temperature;
+        if (test_case->indoor_fault != TEMP_FAULT_KEEP)
+        {
+            reading.indoor_temperature =
+                temperature_fault_value(test_case->indoor_fault, 1);
+        }
+        if (test_case->outdoor_fault != TEMP_FAULT_KEEP)
+        {
+            reading.outdoor_temperature =
+                temperature_fault_value(test_case->outdoor_fault, 0);
+        }
+
+        unsigned int flags = 0U;
+        CHECK(sensor_process_reading(&reading, &flags) == 0);
+        const int expected_indoor_valid =
+            test_case->indoor_fault == TEMP_FAULT_KEEP;
+        const int expected_outdoor_valid =
+            test_case->outdoor_fault == TEMP_FAULT_KEEP;
+        if (reading.indoor_temperature_valid != expected_indoor_valid ||
+            reading.outdoor_temperature_valid != expected_outdoor_valid)
+        {
+            fprintf(stderr,
+                    "FAIL temperature fault case %zu (room %zu): indoor=%d/expected=%d "
+                    "outdoor=%d/expected=%d raw=(%g,%g)\n",
+                    c,
+                    test_case->room_index,
+                    reading.indoor_temperature_valid,
+                    expected_indoor_valid,
+                    reading.outdoor_temperature_valid,
+                    expected_outdoor_valid,
+                    (double)reading.indoor_temperature,
+                    (double)reading.outdoor_temperature);
+        }
+        CHECK(reading.indoor_temperature_valid == expected_indoor_valid);
+        CHECK(reading.outdoor_temperature_valid == expected_outdoor_valid);
+        CHECK(sensor_data_buffer_insert(&reading) == 0);
+        CHECK(sensor_data_buffer_get_latest_snapshot(snapshot) == 0);
+
+        const SensorReading *retained = &snapshot[test_case->room_index];
+        CHECK(retained->timestamp_ns == previous->timestamp_ns);
+        CHECK(retained->indoor_temperature == previous->indoor_temperature);
+        CHECK(retained->outdoor_temperature == previous->outdoor_temperature);
+        CHECK(retained->confirmed_occupancy == previous->confirmed_occupancy);
+        CHECK(sensor_build_telemetry_batch(
+                  snapshot, 78U + (uint32_t)c, &batch) == 0);
+        const ems_room_t *room = &batch.rooms[test_case->room_index];
+        CHECK(room->reserved == SENSOR_ROOM_RESERVED_INVALID);
+        CHECK((room->reserved & (uint8_t)~SENSOR_ROOM_RESERVED_MASK) == 0U);
+        CHECK(room->timestamp_ns == previous->timestamp_ns);
+        CHECK(room->room_temp_mc == (int32_t)(previous->indoor_temperature * 1000.0f));
+        CHECK(room->outdoor_temp_mc == (int32_t)(previous->outdoor_temperature * 1000.0f));
+        CHECK(room->occupied == (previous->confirmed_occupancy > 0 ? 1U : 0U));
+
+        if (c == 0U)
+        {
+            for (size_t i = 1; i < TOTAL_CLASSROOMS; ++i)
+            {
+                CHECK(batch.rooms[i].reserved == 0U);
+            }
+        }
+    }
+
+    /* Invalid validity values are not accepted as true; good retained data stays stale. */
+    SensorReading invalid_flags[TOTAL_CLASSROOMS];
+    for (size_t i = 0; i < TOTAL_CLASSROOMS; ++i)
+    {
+        invalid_flags[i] = baseline[i];
+    }
+    invalid_flags[11].indoor_temperature_valid = 2;
+    CHECK(sensor_build_telemetry_batch(invalid_flags, 90U, &batch) == 0);
+    CHECK(batch.rooms[11].reserved == SENSOR_ROOM_RESERVED_INVALID);
+    CHECK(batch.rooms[11].timestamp_ns == baseline[11].timestamp_ns);
+
+    /* A malformed record without usable retained values emits invalid placeholders. */
+    invalid_flags[12] = baseline[12];
+    invalid_flags[12].indoor_temperature = NAN;
+    invalid_flags[12].indoor_temperature_valid = 0;
+    CHECK(sensor_build_telemetry_batch(invalid_flags, 91U, &batch) == 0);
+    CHECK(batch.rooms[12].reserved == SENSOR_ROOM_RESERVED_INVALID);
+    CHECK(batch.rooms[12].timestamp_ns == 0U);
+    CHECK(batch.rooms[12].room_temp_mc == 0);
+    CHECK(batch.rooms[12].outdoor_temp_mc == 0);
+    CHECK(batch.rooms[12].occupied == 0U);
+
+    SensorReading recovered = make_reading(1, 1);
+    recovered.occupancy = baseline[0].occupancy;
+    recovered.indoor_temperature = 25.0f;
+    recovered.outdoor_temperature = 16.0f;
+    unsigned int recovery_flags = 0U;
+    CHECK(sensor_process_reading(&recovered, &recovery_flags) == 0);
+    CHECK(sensor_data_buffer_insert(&recovered) == 0);
+    CHECK(sensor_data_buffer_get_latest_snapshot(snapshot) == 0);
+    CHECK(snapshot[0].timestamp_ns > baseline[0].timestamp_ns);
+    CHECK(snapshot[0].indoor_temperature == 25.0f);
+    CHECK(snapshot[0].outdoor_temperature == 16.0f);
+    CHECK(sensor_build_telemetry_batch(snapshot, 92U, &batch) == 0);
+    CHECK(batch.rooms[0].reserved == 0U);
+    CHECK(batch.rooms[0].timestamp_ns == snapshot[0].timestamp_ns);
+    CHECK(batch.rooms[0].room_temp_mc == 25000);
+    CHECK(batch.rooms[0].outdoor_temp_mc == 16000);
+    return 0;
+}
+
+static int test_invalid_room_without_previous_snapshot(void)
+{
+    SensorReading snapshot[TOTAL_CLASSROOMS];
+    ems_batch_t batch;
+    CHECK(sensor_data_buffer_init() == 0);
+
+    for (size_t i = 0; i < TOTAL_CLASSROOMS - 1U; ++i)
+    {
+        SensorReading reading = make_reading(
+            (int)(i / ROOMS_PER_BUILDING) + 1,
+            (int)(i % ROOMS_PER_BUILDING) + 1);
+        reading.indoor_temperature = 21.0f;
+        reading.outdoor_temperature = 17.0f;
+        unsigned int flags = 0U;
+        CHECK(sensor_process_reading(&reading, &flags) == 0);
+        CHECK(sensor_data_buffer_insert(&reading) == 0);
+    }
+
+    SensorReading first_invalid = make_reading(TOTAL_BUILDINGS, ROOMS_PER_BUILDING);
+    first_invalid.indoor_temperature = NAN;
+    first_invalid.outdoor_temperature = INFINITY;
+    unsigned int invalid_flags = 0U;
+    CHECK(sensor_process_reading(&first_invalid, &invalid_flags) == 0);
+    CHECK(sensor_data_buffer_insert(&first_invalid) == 0);
+    CHECK(sensor_data_buffer_get_latest_snapshot(snapshot) == 0);
+    CHECK(snapshot[TOTAL_CLASSROOMS - 1U].timestamp_ns == 0U);
+    CHECK(snapshot[TOTAL_CLASSROOMS - 1U].indoor_temperature == 0.0f);
+    CHECK(snapshot[TOTAL_CLASSROOMS - 1U].outdoor_temperature == 0.0f);
+    CHECK(sensor_build_telemetry_batch(snapshot, 93U, &batch) == 0);
+    CHECK(batch.rooms[TOTAL_CLASSROOMS - 1U].reserved == SENSOR_ROOM_RESERVED_INVALID);
+    CHECK(batch.rooms[TOTAL_CLASSROOMS - 1U].timestamp_ns == 0U);
+    CHECK(batch.rooms[TOTAL_CLASSROOMS - 1U].room_temp_mc == 0);
+    CHECK(batch.rooms[TOTAL_CLASSROOMS - 1U].outdoor_temp_mc == 0);
+    for (size_t i = 0; i < TOTAL_CLASSROOMS - 1U; ++i)
+    {
+        CHECK(batch.rooms[i].reserved == 0U);
+    }
+
+    SensorReading recovered = make_reading(TOTAL_BUILDINGS, ROOMS_PER_BUILDING);
+    recovered.indoor_temperature = 24.0f;
+    recovered.outdoor_temperature = 16.0f;
+    unsigned int recovery_flags = 0U;
+    CHECK(sensor_process_reading(&recovered, &recovery_flags) == 0);
+    CHECK(sensor_data_buffer_insert(&recovered) == 0);
+    CHECK(sensor_data_buffer_get_latest_snapshot(snapshot) == 0);
+    CHECK(snapshot[TOTAL_CLASSROOMS - 1U].timestamp_ns != 0U);
+    CHECK(sensor_build_telemetry_batch(snapshot, 94U, &batch) == 0);
+    CHECK(batch.rooms[TOTAL_CLASSROOMS - 1U].reserved == 0U);
+    CHECK(batch.rooms[TOTAL_CLASSROOMS - 1U].room_temp_mc == 24000);
+    CHECK(batch.rooms[TOTAL_CLASSROOMS - 1U].outdoor_temp_mc == 16000);
     return 0;
 }
 
@@ -517,6 +771,30 @@ int main(void)
     if (sensor_module_shutdown() != 0 || sensor_module_init() != 0)
     {
         fputs("FAIL resetting sensor module between tests\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    if (test_invalid_sensor_snapshot_retention() != 0)
+    {
+        (void)sensor_module_shutdown();
+        return EXIT_FAILURE;
+    }
+
+    if (sensor_module_shutdown() != 0 || sensor_module_init() != 0)
+    {
+        fputs("FAIL resetting sensor module before no-snapshot test\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    if (test_invalid_room_without_previous_snapshot() != 0)
+    {
+        (void)sensor_module_shutdown();
+        return EXIT_FAILURE;
+    }
+
+    if (sensor_module_shutdown() != 0 || sensor_module_init() != 0)
+    {
+        fputs("FAIL resetting sensor module before filtering test\n", stderr);
         return EXIT_FAILURE;
     }
 

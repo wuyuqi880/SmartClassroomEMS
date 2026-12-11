@@ -48,7 +48,8 @@ int main(void)
     SensorReading injected = {0};
     unsigned int flags = 0U;
     uint32_t baseline = 0U;
-    uint32_t fetch_sequence = 1U;
+    /* sensor_broker_fetch_test consumes CLIENT_ID sequence 1 first. */
+    uint32_t fetch_sequence = 2U;
 
     if (sensor_module_init() != 0)
     {
