@@ -21,7 +21,7 @@
 typedef struct {
     uint64_t timestamp_ns;
     int32_t  room_temp_mc, outdoor_temp_mc;
-    uint8_t  occupied;
+    uint8_t  occupied, reserved;
     uint32_t seq_begin, seq_end;
 } room_state_t;
 extern room_state_t room_state[ROOM_COUNT];

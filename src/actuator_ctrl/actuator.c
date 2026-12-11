@@ -7,6 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "actuator.h"
+#include "../sensor_node/telemetry.h"
 
 room_state_t room_state[ROOM_COUNT];
 atomic_ullong act_pending_ns;          /* release time of the request in flight, 0 = none */
@@ -98,7 +99,11 @@ int actuator_init(lock_mode_t mode) {
     return pthread_cond_init(&g.c, NULL);
 }
 
-void actuator_inject_delay_ms(unsigned ms) { g.delay_ms = ms; }
+void actuator_inject_delay_ms(unsigned ms) {
+    pthread_mutex_lock(&g.m);
+    g.delay_ms = ms;
+    pthread_mutex_unlock(&g.m);
+}
 
 void actuator_sample_released(uint64_t release_ns) { atomic_store(&act_pending_ns, release_ns); }
 
@@ -119,9 +124,11 @@ static void *actuator_thread(void *arg) {
         while (!g.pending && !g.stop) pthread_cond_wait(&g.c, &g.m);
         if (g.stop) { pthread_mutex_unlock(&g.m); break; }
         uint64_t rel = g.release_ns; g.pending = 0;
+        unsigned delay_ms = g.delay_ms;
+        g.delay_ms = 0U;
         pthread_mutex_unlock(&g.m);
 
-        if (g.delay_ms) { unsigned d = g.delay_ms; g.delay_ms = 0; usleep(d * 1000u); }
+        if (delay_ms) usleep(delay_ms * 1000u);
 
         uint64_t st = now_ns();
         state_lock();                                   /* copy all 15 records under the lock */
@@ -130,7 +137,13 @@ static void *actuator_thread(void *arg) {
         uint32_t torn = 0;
         for (int i = 0; i < ROOM_COUNT; i++) {
             if (snap[i].seq_begin != snap[i].seq_end) torn++;
-            act_decide(snap[i].occupied, snap[i].room_temp_mc, &decisions[i].lamp, &decisions[i].ac);
+            if ((snap[i].reserved & SENSOR_ROOM_RESERVED_INVALID) != 0U) {
+                decisions[i].lamp = 0U;
+                decisions[i].ac = 0U;
+            } else {
+                act_decide(snap[i].occupied, snap[i].room_temp_mc,
+                           &decisions[i].lamp, &decisions[i].ac);
+            }
         }
         uint64_t fin = now_ns();
 
@@ -168,6 +181,7 @@ int actuator_submit_batch(const ems_batch_t *batch, uint64_t release_ns) {
         next[i].room_temp_mc = room->room_temp_mc;
         next[i].outdoor_temp_mc = room->outdoor_temp_mc;
         next[i].occupied = room->occupied;
+        next[i].reserved = room->reserved;
         next[i].seq_begin = room->seq_begin;
         next[i].seq_end = room->seq_end;
     }

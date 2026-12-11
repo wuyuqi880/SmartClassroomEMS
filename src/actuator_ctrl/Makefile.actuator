@@ -1,10 +1,15 @@
 # Member 2 build. Run from src/actuator_ctrl:  make -f Makefile.actuator
 CC = qcc -Vgcc_ntox86_64
-CFLAGS = -std=gnu11 -Wall -Wextra -g -O0 -I../../include
+CFLAGS = -std=gnu11 -Wall -Wextra -g -O0 -I../../include -I../../src/actuator_ctrl -I../../src/sensor_node
 OUT = ../../build/x86_64-debug
-all: $(OUT)/actuator_demo
+.PHONY: all clean actuator_validity_test
+all: $(OUT)/actuator_demo $(OUT)/actuator_validity_test
 $(OUT)/actuator_demo: actuator_demo.c actuator.c watchdog.c actuator.h
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ actuator_demo.c actuator.c watchdog.c
+actuator_validity_test: $(OUT)/actuator_validity_test
+$(OUT)/actuator_validity_test: ../../tests/actuator_validity_test.c actuator.c actuator.h ../../src/sensor_node/telemetry.h
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ ../../tests/actuator_validity_test.c actuator.c
 clean:
-	rm -f $(OUT)/actuator_demo
+	rm -f $(OUT)/actuator_demo $(OUT)/actuator_validity_test
