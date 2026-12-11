@@ -57,3 +57,31 @@ $(OUT)/sensor_broker_invalid_room_test: tests/sensor_broker_invalid_room_test.c 
 	$(CC) $(SENSOR_CFLAGS) -o $@ tests/sensor_broker_invalid_room_test.c $(SENSOR_SUPPORT_SOURCES)
 clean:
 	rm -f $(OUT)/ipc_security_broker $(OUT)/ipc_test_client $(OUT)/ipc_event_test $(OUT)/ipc_integration_test $(OUT)/ipc_disconnect_test $(OUT)/sensor_node $(OUT)/sensor_node_test $(OUT)/sensor_broker_fetch_test $(OUT)/sensor_anomaly_injection_test $(OUT)/actuator_validity_test $(OUT)/sensor_actuator_handoff_test $(OUT)/sensor_broker_invalid_room_test
+
+# Analytics client and independent tests
+ANALYTICS_DIR = src/telemetry_genai_client
+ANALYTICS_SRC = $(ANALYTICS_DIR)/main.c $(ANALYTICS_DIR)/analytics.c $(ANALYTICS_DIR)/fault_injector.c
+ANALYTICS_HEADERS = $(ANALYTICS_DIR)/analytics.h $(ANALYTICS_DIR)/fault_injector.h
+.PHONY: telemetry_genai_client analytics_test clean_analytics
+all: $(OUT)/telemetry_genai_client $(OUT)/analytics_test
+telemetry_genai_client: $(OUT)/telemetry_genai_client
+analytics_test: $(OUT)/analytics_test
+$(OUT)/telemetry_genai_client: $(ANALYTICS_SRC) $(ANALYTICS_HEADERS) $(COMMON) $(HEADERS)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ $(ANALYTICS_SRC) $(COMMON) -lsocket -lm
+$(OUT)/analytics_test: tests/analytics_test.c $(ANALYTICS_DIR)/analytics.c $(ANALYTICS_HEADERS) $(HEADERS)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ tests/analytics_test.c $(ANALYTICS_DIR)/analytics.c -lm
+clean: clean_analytics
+clean_analytics:
+	rm -f $(OUT)/telemetry_genai_client $(OUT)/analytics_test
+
+.PHONY: analytics_fault_test clean_analytics_fault
+all: $(OUT)/analytics_fault_test
+analytics_fault_test: $(OUT)/analytics_fault_test
+$(OUT)/analytics_fault_test: tests/analytics_fault_test.c $(COMMON) $(HEADERS)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ tests/analytics_fault_test.c $(COMMON)
+clean: clean_analytics_fault
+clean_analytics_fault:
+	rm -f $(OUT)/analytics_fault_test
