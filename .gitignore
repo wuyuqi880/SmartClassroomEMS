@@ -27,3 +27,12 @@ results/phase4_snapshot/
 # Local system files
 Thumbs.db
 .DS_Store
+
+# Generated debug files
+*.pdb
+
+# Local QNX executable
+/sensor_node
+
+# Local IDE settings
+.settings/

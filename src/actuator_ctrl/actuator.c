@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <semaphore.h>
 #include <stdatomic.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -18,6 +19,7 @@ static struct {
     pthread_cond_t  c;
     int      pending, stop, started;
     uint64_t release_ns;
+    uint64_t completed_release_ns;
     uint32_t overwritten;
     unsigned delay_ms;
     relay_t  relay[ROOM_COUNT];
@@ -79,8 +81,11 @@ void act_decide(uint8_t occupied, int32_t temp_mc, uint8_t *lamp, uint8_t *ac) {
     *lamp = occupied ? 1 : 0;
     *ac = (occupied && temp_mc > TEMP_LIMIT_MC) ? 1 : 0;
 }
-void actuator_relay(uint32_t room, uint8_t *lamp, uint8_t *ac) {
-    *lamp = g.relay[room % ROOM_COUNT].lamp; *ac = g.relay[room % ROOM_COUNT].ac;
+void actuator_relay(uint32_t room_id, uint8_t *lamp, uint8_t *ac) {
+    uint32_t index = room_id == 0U ? 0U : (room_id - 1U) % ROOM_COUNT;
+    pthread_mutex_lock(&g.m);
+    *lamp = g.relay[index].lamp; *ac = g.relay[index].ac;
+    pthread_mutex_unlock(&g.m);
 }
 
 int actuator_init(lock_mode_t mode) {
@@ -108,6 +113,7 @@ void actuator_trigger(uint64_t release_ns) {
 static void *actuator_thread(void *arg) {
     (void)arg;
     room_state_t snap[ROOM_COUNT];
+    relay_t decisions[ROOM_COUNT];
     for (;;) {
         pthread_mutex_lock(&g.m);
         while (!g.pending && !g.stop) pthread_cond_wait(&g.c, &g.m);
@@ -124,18 +130,23 @@ static void *actuator_thread(void *arg) {
         uint32_t torn = 0;
         for (int i = 0; i < ROOM_COUNT; i++) {
             if (snap[i].seq_begin != snap[i].seq_end) torn++;
-            act_decide(snap[i].occupied, snap[i].room_temp_mc, &g.relay[i].lamp, &g.relay[i].ac);
+            act_decide(snap[i].occupied, snap[i].room_temp_mc, &decisions[i].lamp, &decisions[i].ac);
         }
         uint64_t fin = now_ns();
 
         unsigned long long expect = rel;                /* request done unless a newer one arrived */
         atomic_compare_exchange_strong(&act_pending_ns, &expect, 0);
 
+        pthread_mutex_lock(&g.m);
+        memcpy(g.relay, decisions, sizeof decisions);
         g.torn_total += torn;
         if (g.nlog < ACT_LOG_MAX) {
             act_sample_t *s = &g.log[g.nlog++];
             s->release_ns = rel; s->start_ns = st; s->finish_ns = fin; s->torn = torn;
         }
+        if (rel > g.completed_release_ns) g.completed_release_ns = rel;
+        pthread_cond_broadcast(&g.c);
+        pthread_mutex_unlock(&g.m);
     }
     return NULL;
 }
@@ -145,6 +156,43 @@ int actuator_start(void) {
     if (!e) g.started = 1;
     return e;
 }
+
+int actuator_submit_batch(const ems_batch_t *batch, uint64_t release_ns) {
+    if (!batch || release_ns == 0U) return EINVAL;
+
+    room_state_t next[ROOM_COUNT];
+    for (int i = 0; i < ROOM_COUNT; i++) {
+        const ems_room_t *room = &batch->rooms[i];
+        if (room->room_id != (uint32_t)i + 1U) return EINVAL;
+        next[i].timestamp_ns = room->timestamp_ns;
+        next[i].room_temp_mc = room->room_temp_mc;
+        next[i].outdoor_temp_mc = room->outdoor_temp_mc;
+        next[i].occupied = room->occupied;
+        next[i].seq_begin = room->seq_begin;
+        next[i].seq_end = room->seq_end;
+    }
+
+    actuator_sample_released(release_ns);
+    state_lock();
+    memcpy(room_state, next, sizeof next);
+    state_unlock();
+    actuator_trigger(release_ns);
+    return 0;
+}
+
+int actuator_wait(uint64_t release_ns) {
+    if (release_ns == 0U) return EINVAL;
+    int e = pthread_mutex_lock(&g.m);
+    if (e) return e;
+    while (g.completed_release_ns < release_ns && !g.stop) {
+        e = pthread_cond_wait(&g.c, &g.m);
+        if (e) break;
+    }
+    if (!e && g.completed_release_ns < release_ns) e = ECANCELED;
+    pthread_mutex_unlock(&g.m);
+    return e;
+}
+
 void actuator_stop(void) {
     if (!g.started) return;
     pthread_mutex_lock(&g.m); g.stop = 1; pthread_cond_signal(&g.c); pthread_mutex_unlock(&g.m);

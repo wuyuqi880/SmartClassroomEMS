@@ -15,4 +15,4 @@ The sensor and actuator may be separate source files in the same QNX process. Ke
 5. Commit your own work with meaningful messages and push your branch.
 6. Open a pull request to main for review and integration.
 
-The current repository contains the tested IPC prototype (8 basic + 4 event checks). Other member directories are placeholders, not completed modules. The report's timing, priority inversion, profiler and complete integration evidence remain pending. Do not commit QNX licenses, personal credentials, local VM images or build binaries. Demo constants in config.h are not real security credentials.
+The current repository contains the IPC prototype, Member 1's sensor node, and the Member 1 + Member 2 sensor/actuator integration on `feature/actuator`. The analytics client remains pending. The integrated target and report's full timing, priority inversion and profiler evidence still need QNX verification. Do not commit QNX licenses, personal credentials, local VM images or build binaries. Demo constants in config.h are not real security credentials.

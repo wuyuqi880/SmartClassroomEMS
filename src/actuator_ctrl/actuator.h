@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include "config.h"                  /* ROOM_COUNT */
+#include "protocol.h"
 
 #define ACT_PRIO         50          /* tau1, Table 6 */
 #define WD_PRIO          45          /* tau2, Table 6 */
@@ -41,10 +42,14 @@ void     state_unlock(void);
 
 /* Decision rule: lamp on iff occupied; AC on iff occupied and temp > 24 C. */
 void     act_decide(uint8_t occupied, int32_t temp_mc, uint8_t *lamp, uint8_t *ac);
-void     actuator_relay(uint32_t room, uint8_t *lamp, uint8_t *ac);
+void     actuator_relay(uint32_t room_id, uint8_t *lamp, uint8_t *ac);
 
 int      actuator_init(lock_mode_t mode);
 int      actuator_start(void);
+/* Replace the actuator's room snapshot and trigger one job. The batch is copied. */
+int      actuator_submit_batch(const ems_batch_t *batch, uint64_t release_ns);
+/* Wait until the actuator has applied the job released at release_ns. */
+int      actuator_wait(uint64_t release_ns);
 /* Sensor side, in this order for every sample:
  *   ts = now_ns();  actuator_sample_released(ts);   (sample read)
  *   ... commit the record to room_state under state_lock() ...
