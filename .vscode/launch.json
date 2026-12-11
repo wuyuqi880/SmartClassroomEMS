@@ -1,60 +1,50 @@
 {
-    "version":  "0.2.0",
-    "configurations":  [
-                           {
-                               "type":  "qnx-gdb",
-                               "request":  "launch",
-                               "name":  "QNX: ipc_security_broker",
-                               "gdb":  "gdb",
-                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_security_broker",
-                               "remotePath":  "ipc_security_broker",
-                               "qnxtarget":  "default",
-                               "upload":  true,
-                               "stopAtEntry":  false
-                           },
-                           {
-                               "type":  "qnx-gdb",
-                               "request":  "launch",
-                               "name":  "QNX: ipc_test_client",
-                               "gdb":  "gdb",
-                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_test_client",
-                               "remotePath":  "ipc_test_client",
-                               "qnxtarget":  "default",
-                               "upload":  true,
-                               "stopAtEntry":  false
-                           },
-                           {
-                               "type":  "qnx-gdb",
-                               "request":  "launch",
-                               "name":  "QNX: ipc_event_test",
-                               "gdb":  "gdb",
-                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_event_test",
-                               "remotePath":  "ipc_event_test",
-                               "qnxtarget":  "default",
-                               "upload":  true,
-                               "stopAtEntry":  false
-                           },
-                           {
-                               "type":  "qnx-gdb",
-                               "request":  "launch",
-                               "name":  "QNX: ipc_integration_test",
-                               "gdb":  "gdb",
-                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_integration_test",
-                               "remotePath":  "ipc_integration_test",
-                               "qnxtarget":  "default",
-                               "upload":  true,
-                               "stopAtEntry":  false
-                           },
-                           {
-                               "type":  "qnx-gdb",
-                               "request":  "launch",
-                               "name":  "QNX: ipc_disconnect_test",
-                               "gdb":  "gdb",
-                               "program":  "${workspaceFolder}/build/x86_64-debug/ipc_disconnect_test",
-                               "remotePath":  "ipc_disconnect_test",
-                               "qnxtarget":  "default",
-                               "upload":  true,
-                               "stopAtEntry":  false
-                           }
-                       ]
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "qnx-gdb",
+      "request": "launch",
+      "name": "QNX: ipc_security_broker",
+      "gdb": "gdb",
+      "program": "${workspaceFolder}/build/x86_64-debug/ipc_security_broker",
+      "remotePath": "ipc_security_broker",
+      "qnxtarget": "default",
+      "upload": true,
+      "stopAtEntry": false
+    },
+    {
+      "type": "qnx-gdb",
+      "request": "launch",
+      "name": "QNX: ipc_test_client",
+      "gdb": "gdb",
+      "program": "${workspaceFolder}/build/x86_64-debug/ipc_test_client",
+      "remotePath": "ipc_test_client",
+      "qnxtarget": "default",
+      "upload": true,
+      "stopAtEntry": false
+    },
+    {
+      "type": "qnx-gdb",
+      "request": "launch",
+      "name": "QNX: ipc_event_test",
+      "gdb": "gdb",
+      "program": "${workspaceFolder}/build/x86_64-debug/ipc_event_test",
+      "remotePath": "ipc_event_test",
+      "qnxtarget": "default",
+      "upload": true,
+      "stopAtEntry": false
+    },
+    {
+      "type": "qnx-gdb",
+      "request": "launch",
+      "name": "QNX: SmartClassroomEMS",
+      "gdb": "gdb",
+      "program": "${command:qnx.autodetectBinary}",
+      "remotePath": "SmartClassroomEMS",
+      "qnxtarget": "default",
+      "upload": true,
+      "stopAtEntry": true,
+      "preLaunchTask": "${defaultBuildTask}"
+    }
+  ]
 }
