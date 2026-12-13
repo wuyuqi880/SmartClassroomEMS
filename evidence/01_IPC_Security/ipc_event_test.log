@@ -1,0 +1,5 @@
+PASS secure event registration
+PASS telemetry publication
+PASS async pulse code=2 value=42
+PASS latest telemetry after pulse
+RESULT 4/4 passed

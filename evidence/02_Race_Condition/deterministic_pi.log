@@ -1,0 +1,7 @@
+Sensor module initialized.
+Buildings: 3
+Classrooms: 15
+Sensor interval: 100 ms
+mode=2 read_ms=101.481 begin=4 end=4 torn=0
+room1 lamp=1 ac=1 retained_temp_mc=30000
+PASS controlled interleave and relay behavior

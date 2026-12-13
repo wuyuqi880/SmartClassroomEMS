@@ -1,0 +1,4 @@
+PASS child registered before forced termination
+PASS kernel disconnect after SIGKILL; check broker subscriptions_cleared=1
+PASS broker accepts and returns telemetry after client death
+RESULT disconnect checks passed

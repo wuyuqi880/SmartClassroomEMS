@@ -1,0 +1,9 @@
+PASS valid batch     actual=OK expected=OK
+PASS wrong token     actual=BAD_TOKEN expected=BAD_TOKEN
+PASS wrong CRC       actual=BAD_CRC expected=BAD_CRC
+PASS replay          actual=REPLAY expected=REPLAY
+PASS bad policy      actual=BAD_POLICY expected=BAD_POLICY
+PASS bad size        actual=BAD_SIZE expected=BAD_SIZE
+PASS unknown source  actual=BAD_SOURCE expected=BAD_SOURCE
+PASS fetch latest    actual=OK expected=OK
+RESULT 8/8 passed

@@ -1,0 +1,51 @@
+DEPLOY VERIFIED ipc_security_broker 39872 4684af2b00b92055
+DEPLOY VERIFIED sensor_node 131184 08486be1aecb2e15
+DEPLOY VERIFIED telemetry_genai_client 61320 0230c31c81b9ebc7
+LAUNCH OK 11169794
+TARGET RUN /tmp/ems_record_demo_20261213_203221 OUTPUT D:\QNX\Projects\SmartClassroomEMS-Final\build\record_demo_20261213_203221
+REAL UDP #1 | simulated minute 40.0 | valid 15/15 | occupied 14 | temp 24.57 C | AC 8 | lamps 14
+LIVE DASHBOARD http://127.0.0.1:8088/ | API VERIFIED True
+ACTUAL QNX THREADS
+     pid tid name                         thread name          STATE          Blocked                     
+11186197   1 ./ipc_security_broker        1                    SIGWAITINFO                                
+11186197   2 ./ipc_security_broker        2                    RECEIVE        1                           
+11186197   3 ./ipc_security_broker        3                    RECEIVE        1                           
+     pid tid name                         thread name          STATE          Blocked                     
+11198487   1 ./sensor_node                1                    NANOSLEEP                                  
+11198487   2 ./sensor_node                2                    RECEIVE        1                           
+11198487   3 ./sensor_node                3                    CONDVAR        (0x8058288)                 
+11198487   4 ./sensor_node                4                    NANOSLEEP                                  
+11198487   5 ./sensor_node                5                    NANOSLEEP                                  
+11198487   6 ./sensor_node                6                    RECEIVE        2                           
+11198487   7 ./sensor_node                7                    RECEIVE        3                           
+11198487   8 ./sensor_node                8                    RECEIVE        4                           
+     pid tid name                         thread name          STATE          Blocked                     
+11210776   1 ./telemetry_genai_client     1                    RECEIVE        1                           
+11210776   2 ./telemetry_genai_client     2                    NANOSLEEP                                  
+11210776   3 ./telemetry_genai_client     3                    NANOSLEEP                                  
+
+REAL UDP #2 | simulated minute 90.0 | valid 15/15 | occupied 15 | temp 25.55 C | AC 11 | lamps 15
+REAL UDP #3 | simulated minute 140.0 | valid 15/15 | occupied 15 | temp 26.09 C | AC 11 | lamps 15
+REAL UDP #4 | simulated minute 190.0 | valid 15/15 | occupied 14 | temp 24.41 C | AC 8 | lamps 14
+REAL UDP #5 | simulated minute 240.0 | valid 15/15 | occupied 14 | temp 25.55 C | AC 11 | lamps 14
+REAL UDP #6 | simulated minute 290.0 | valid 15/15 | occupied 15 | temp 22.73 C | AC 6 | lamps 15
+REAL UDP #7 | simulated minute 340.0 | valid 15/15 | occupied 15 | temp 23.50 C | AC 6 | lamps 15
+REAL UDP #8 | simulated minute 390.0 | valid 15/15 | occupied 15 | temp 23.63 C | AC 6 | lamps 15
+REAL UDP #9 | simulated minute 440.0 | valid 15/15 | occupied 15 | temp 24.59 C | AC 9 | lamps 15
+REAL UDP #10 | simulated minute 490.0 | valid 15/15 | occupied 15 | temp 24.16 C | AC 9 | lamps 15
+LOG environment.log 227
+LOG broker.log 17959
+LOG sensor.log 1728148
+LOG analytics.log 26416
+LOG threads.log 1819
+LOG exit.log 50
+LOG timing/actuator.csv 36554
+LOG timing/watchdog.csv 68455
+LAUNCH OK 11382786
+TEMP CLEANUP 12 / 12 verified copies removed; D-drive evidence preserved
+COMPLETE True REAL_UDP True OUTPUT D:\QNX\Projects\SmartClassroomEMS-Final\build\record_demo_20261213_203221
+analytics_exit=0
+sensor_exit=0
+broker_exit=0
+DONE
+

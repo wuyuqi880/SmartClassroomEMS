@@ -1,0 +1,352 @@
+{
+  "A_control_sensor_PI": {
+    "exit": "sensor_exit=0\nanalytics_exit=0\nbroker_exit=0\nDONE",
+    "actuator_jobs": 298,
+    "actuator_response_ms": {
+      "mean": 0.01671812080536913,
+      "max": 0.057,
+      "min": 0.007
+    },
+    "actuator_execution_ms": {
+      "mean": 0.0016375838926174498,
+      "max": 0.003,
+      "min": 0.001
+    },
+    "actuator_misses": 0,
+    "actuator_torn": 0,
+    "watchdog_jobs": 602,
+    "watchdog_response_ms": {
+      "mean": 0.7186328903654485,
+      "max": 9.964,
+      "min": 0.384
+    },
+    "watchdog_over50": 0,
+    "rtt_n": 59,
+    "rtt_mean_ms": 0.160971406779661,
+    "rtt_max_ms": 0.395405,
+    "udp_sent": 6,
+    "udp_received": 6,
+    "analytics_inconsistent_sum": 0,
+    "analytics_samples": 30,
+    "sensor_tail": [
+      "[Timing] Building 2 | Samples: 299 | Min interval: 98.513 ms | Max interval: 101.072 ms | Average interval: 100.001 ms | Max absolute jitter: 1.487 ms",
+      "[Timing] Building 3 | Samples: 299 | Min interval: 98.535 ms | Max interval: 101.026 ms | Average interval: 100.001 ms | Max absolute jitter: 1.465 ms",
+      "[Timing] Building 1 | Samples: 300 | Min interval: 98.809 ms | Max interval: 101.106 ms | Average interval: 99.999 ms | Max absolute jitter: 1.191 ms",
+      "[actuator] jobs=298 merged_triggers=0 D=20ms deadline_misses=0 torn_records=0",
+      "[actuator] response ms: mean=0.017 max=0.057 | max execution (WCET observed) ms: 0.003",
+      "[watchdog] alarms=0 iterations=602 max response ms=9.964 max execution ms=0.003"
+    ],
+    "broker_tail": [
+      "[broker] worker=2 type=24579 source=3 seq=61 status=OK",
+      "[broker] DISCONNECT scoid=65537 subscriptions_cleared=0 total=1",
+      "[broker] DISCONNECT scoid=65538 subscriptions_cleared=1 total=2",
+      "[broker] STOPPED accepted=120 anomaly=0 alarm=0 disconnect=2 delivered=59 delivery_errors=0"
+    ],
+    "first_day_sample_after_1440": null,
+    "last_analytics": {
+      "timestamp_ns": 1469011708461,
+      "total_rooms": 15,
+      "valid_rooms": 15,
+      "invalid_rooms": 0,
+      "inconsistent_records": 0,
+      "occupied_rooms": 15,
+      "average_temperature_c": 23.8,
+      "active_ac": 7,
+      "active_lamps": 15,
+      "anomaly_count": 0,
+      "alarm_count": 0,
+      "relay_states_confirmed": true,
+      "complete_energy_interval": true,
+      "simulated_minute": 290.005,
+      "energy_coverage_sim_seconds": 17400.272,
+      "lamp_w_assumption": 40.0,
+      "energy_kwh": 10.72395129,
+      "fixed_energy_kwh": 0.0,
+      "energy_saving_percent": null
+    }
+  },
+  "A_sensor_no_lock": {
+    "exit": "sensor_exit=0\nanalytics_exit=0\nbroker_exit=0\nDONE",
+    "actuator_jobs": 298,
+    "actuator_response_ms": {
+      "mean": 0.017624161073825504,
+      "max": 0.084,
+      "min": 0.007
+    },
+    "actuator_execution_ms": {
+      "mean": 0.0016610738255033557,
+      "max": 0.003,
+      "min": 0.001
+    },
+    "actuator_misses": 0,
+    "actuator_torn": 0,
+    "watchdog_jobs": 600,
+    "watchdog_response_ms": {
+      "mean": 1.0760366666666668,
+      "max": 2.468,
+      "min": 0.722
+    },
+    "watchdog_over50": 0,
+    "rtt_n": 59,
+    "rtt_mean_ms": 0.21013069491525424,
+    "rtt_max_ms": 0.301712,
+    "udp_sent": 6,
+    "udp_received": 6,
+    "analytics_inconsistent_sum": 0,
+    "analytics_samples": 30,
+    "sensor_tail": [
+      "[Timing] Building 1 | Samples: 299 | Min interval: 98.502 ms | Max interval: 100.989 ms | Average interval: 100.001 ms | Max absolute jitter: 1.498 ms",
+      "[Timing] Building 2 | Samples: 299 | Min interval: 98.559 ms | Max interval: 100.984 ms | Average interval: 100.001 ms | Max absolute jitter: 1.441 ms",
+      "[Timing] Building 3 | Samples: 299 | Min interval: 98.559 ms | Max interval: 100.985 ms | Average interval: 100.002 ms | Max absolute jitter: 1.441 ms",
+      "[actuator] jobs=298 merged_triggers=0 D=20ms deadline_misses=0 torn_records=0",
+      "[actuator] response ms: mean=0.018 max=0.084 | max execution (WCET observed) ms: 0.003",
+      "[watchdog] alarms=0 iterations=600 max response ms=2.468 max execution ms=0.002"
+    ],
+    "broker_tail": [
+      "[broker] worker=1 type=24579 source=3 seq=61 status=OK",
+      "[broker] DISCONNECT scoid=65537 subscriptions_cleared=0 total=1",
+      "[broker] DISCONNECT scoid=65538 subscriptions_cleared=1 total=2",
+      "[broker] STOPPED accepted=120 anomaly=0 alarm=0 disconnect=2 delivered=59 delivery_errors=0"
+    ],
+    "first_day_sample_after_1440": null,
+    "last_analytics": {
+      "timestamp_ns": 1435291713029,
+      "total_rooms": 15,
+      "valid_rooms": 15,
+      "invalid_rooms": 0,
+      "inconsistent_records": 0,
+      "occupied_rooms": 14,
+      "average_temperature_c": 23.493,
+      "active_ac": 8,
+      "active_lamps": 14,
+      "anomaly_count": 0,
+      "alarm_count": 0,
+      "relay_states_confirmed": true,
+      "complete_energy_interval": true,
+      "simulated_minute": 290.001,
+      "energy_coverage_sim_seconds": 17400.056,
+      "lamp_w_assumption": 40.0,
+      "energy_kwh": 10.42797849,
+      "fixed_energy_kwh": 0.0,
+      "energy_saving_percent": null
+    }
+  },
+  "B_semaphore_load": {
+    "exit": "sensor_exit=0\nanalytics_exit=0\nbroker_exit=0\nDONE",
+    "actuator_jobs": 298,
+    "actuator_response_ms": {
+      "mean": 0.01507718120805369,
+      "max": 0.268,
+      "min": 0.01
+    },
+    "actuator_execution_ms": {
+      "mean": 0.002278523489932886,
+      "max": 0.007,
+      "min": 0.001
+    },
+    "actuator_misses": 0,
+    "actuator_torn": 0,
+    "watchdog_jobs": 603,
+    "watchdog_response_ms": {
+      "mean": 0.7892868988391376,
+      "max": 2.044,
+      "min": 0.016
+    },
+    "watchdog_over50": 0,
+    "rtt_n": 59,
+    "rtt_mean_ms": 0.11119415254237289,
+    "rtt_max_ms": 0.239931,
+    "udp_sent": 6,
+    "udp_received": 6,
+    "analytics_inconsistent_sum": 0,
+    "analytics_samples": 30,
+    "sensor_tail": [
+      "[Timing] Building 1 | Samples: 299 | Min interval: 0.035 ms | Max interval: 211.572 ms | Average interval: 100.335 ms | Max absolute jitter: 111.572 ms",
+      "[Timing] Building 2 | Samples: 299 | Min interval: 0.042 ms | Max interval: 211.578 ms | Average interval: 100.335 ms | Max absolute jitter: 111.578 ms",
+      "[Timing] Building 3 | Samples: 299 | Min interval: 0.073 ms | Max interval: 211.547 ms | Average interval: 100.335 ms | Max absolute jitter: 111.547 ms",
+      "[actuator] jobs=298 merged_triggers=0 D=20ms deadline_misses=0 torn_records=0",
+      "[actuator] response ms: mean=0.015 max=0.268 | max execution (WCET observed) ms: 0.007",
+      "[watchdog] alarms=0 iterations=603 max response ms=2.044 max execution ms=0.068"
+    ],
+    "broker_tail": [
+      "[broker] worker=1 type=24579 source=3 seq=61 status=OK",
+      "[broker] DISCONNECT scoid=65537 subscriptions_cleared=0 total=1",
+      "[broker] DISCONNECT scoid=65538 subscriptions_cleared=1 total=2",
+      "[broker] STOPPED accepted=120 anomaly=0 alarm=0 disconnect=2 delivered=59 delivery_errors=0"
+    ],
+    "first_day_sample_after_1440": null,
+    "last_analytics": {
+      "timestamp_ns": 1502890492402,
+      "total_rooms": 15,
+      "valid_rooms": 15,
+      "invalid_rooms": 0,
+      "inconsistent_records": 0,
+      "occupied_rooms": 14,
+      "average_temperature_c": 23.36,
+      "active_ac": 6,
+      "active_lamps": 14,
+      "anomaly_count": 0,
+      "alarm_count": 0,
+      "relay_states_confirmed": true,
+      "complete_energy_interval": true,
+      "simulated_minute": 289.884,
+      "energy_coverage_sim_seconds": 17393.057,
+      "lamp_w_assumption": 40.0,
+      "energy_kwh": 9.43781759,
+      "fixed_energy_kwh": 0.0,
+      "energy_saving_percent": null
+    }
+  },
+  "C_pi_load": {
+    "exit": "sensor_exit=0\nanalytics_exit=0\nbroker_exit=0\nDONE",
+    "actuator_jobs": 298,
+    "actuator_response_ms": {
+      "mean": 0.010201342281879194,
+      "max": 0.027,
+      "min": 0.007
+    },
+    "actuator_execution_ms": {
+      "mean": 0.0010771812080536912,
+      "max": 0.002,
+      "min": 0.001
+    },
+    "actuator_misses": 0,
+    "actuator_torn": 0,
+    "watchdog_jobs": 603,
+    "watchdog_response_ms": {
+      "mean": 1.1908855721393035,
+      "max": 2.514,
+      "min": 0.489
+    },
+    "watchdog_over50": 0,
+    "rtt_n": 59,
+    "rtt_mean_ms": 0.0953238813559322,
+    "rtt_max_ms": 0.185625,
+    "udp_sent": 6,
+    "udp_received": 6,
+    "analytics_inconsistent_sum": 0,
+    "analytics_samples": 30,
+    "sensor_tail": [
+      "[Timing] Building 1 | Samples: 299 | Min interval: 0.034 ms | Max interval: 211.687 ms | Average interval: 100.335 ms | Max absolute jitter: 111.687 ms",
+      "[Timing] Building 2 | Samples: 299 | Min interval: 0.041 ms | Max interval: 211.651 ms | Average interval: 100.335 ms | Max absolute jitter: 111.651 ms",
+      "[Timing] Building 3 | Samples: 299 | Min interval: 0.072 ms | Max interval: 211.605 ms | Average interval: 100.335 ms | Max absolute jitter: 111.605 ms",
+      "[actuator] jobs=298 merged_triggers=0 D=20ms deadline_misses=0 torn_records=0",
+      "[actuator] response ms: mean=0.010 max=0.027 | max execution (WCET observed) ms: 0.002",
+      "[watchdog] alarms=0 iterations=603 max response ms=2.514 max execution ms=0.003"
+    ],
+    "broker_tail": [
+      "[broker] worker=1 type=24579 source=3 seq=61 status=OK",
+      "[broker] DISCONNECT scoid=65537 subscriptions_cleared=0 total=1",
+      "[broker] DISCONNECT scoid=65538 subscriptions_cleared=1 total=2",
+      "[broker] STOPPED accepted=120 anomaly=0 alarm=0 disconnect=2 delivered=59 delivery_errors=0"
+    ],
+    "first_day_sample_after_1440": null,
+    "last_analytics": {
+      "timestamp_ns": 1536737227060,
+      "total_rooms": 15,
+      "valid_rooms": 15,
+      "invalid_rooms": 0,
+      "inconsistent_records": 0,
+      "occupied_rooms": 13,
+      "average_temperature_c": 24.24,
+      "active_ac": 7,
+      "active_lamps": 13,
+      "anomaly_count": 0,
+      "alarm_count": 0,
+      "relay_states_confirmed": true,
+      "complete_energy_interval": true,
+      "simulated_minute": 289.896,
+      "energy_coverage_sim_seconds": 17393.758,
+      "lamp_w_assumption": 40.0,
+      "energy_kwh": 9.40828985,
+      "fixed_energy_kwh": 0.0,
+      "energy_saving_percent": null
+    }
+  },
+  "day_normal": {
+    "exit": "sensor_exit=0\nanalytics_exit=0\nbroker_exit=0\nDONE",
+    "actuator_jobs": 1518,
+    "actuator_response_ms": {
+      "mean": 0.013407114624505929,
+      "max": 0.051,
+      "min": 0.006
+    },
+    "actuator_execution_ms": {
+      "mean": 0.0013959156785243742,
+      "max": 0.018,
+      "min": 0.001
+    },
+    "actuator_misses": 0,
+    "actuator_torn": 0,
+    "watchdog_jobs": 3040,
+    "watchdog_response_ms": {
+      "mean": 1.2218546052631578,
+      "max": 25.397,
+      "min": 0.796
+    },
+    "watchdog_over50": 0,
+    "rtt_n": 303,
+    "rtt_mean_ms": 0.13481649174917493,
+    "rtt_max_ms": 0.36245,
+    "udp_sent": 30,
+    "udp_received": 30,
+    "analytics_inconsistent_sum": 0,
+    "analytics_samples": 152,
+    "sensor_tail": [
+      "[Timing] Building 1 | Samples: 1519 | Min interval: 75.670 ms | Max interval: 124.265 ms | Average interval: 100.000 ms | Max absolute jitter: 24.330 ms",
+      "[Timing] Building 2 | Samples: 1519 | Min interval: 75.655 ms | Max interval: 124.268 ms | Average interval: 100.000 ms | Max absolute jitter: 24.345 ms",
+      "[Timing] Building 3 | Samples: 1519 | Min interval: 75.654 ms | Max interval: 124.269 ms | Average interval: 100.000 ms | Max absolute jitter: 24.346 ms",
+      "[actuator] jobs=1518 merged_triggers=0 D=20ms deadline_misses=0 torn_records=0",
+      "[actuator] response ms: mean=0.013 max=0.051 | max execution (WCET observed) ms: 0.018",
+      "[watchdog] alarms=0 iterations=3040 max response ms=25.397 max execution ms=0.020"
+    ],
+    "broker_tail": [
+      "[broker] worker=2 type=24579 source=3 seq=305 status=OK",
+      "[broker] DISCONNECT scoid=65537 subscriptions_cleared=0 total=1",
+      "[broker] DISCONNECT scoid=65538 subscriptions_cleared=1 total=2",
+      "[broker] STOPPED accepted=608 anomaly=0 alarm=0 disconnect=2 delivered=303 delivery_errors=0"
+    ],
+    "first_day_sample_after_1440": {
+      "timestamp_ns": 1685428601836,
+      "total_rooms": 15,
+      "valid_rooms": 15,
+      "invalid_rooms": 0,
+      "inconsistent_records": 0,
+      "occupied_rooms": 13,
+      "average_temperature_c": 25.613,
+      "active_ac": 10,
+      "active_lamps": 13,
+      "anomaly_count": 0,
+      "alarm_count": 0,
+      "relay_states_confirmed": true,
+      "complete_energy_interval": true,
+      "simulated_minute": 1440.001,
+      "energy_coverage_sim_seconds": 86400.06,
+      "lamp_w_assumption": 40.0,
+      "energy_kwh": 50.62238222,
+      "fixed_energy_kwh": 66.67726928,
+      "energy_saving_percent": 24.079
+    },
+    "last_analytics": {
+      "timestamp_ns": 1692428769646,
+      "total_rooms": 15,
+      "valid_rooms": 15,
+      "invalid_rooms": 0,
+      "inconsistent_records": 0,
+      "occupied_rooms": 15,
+      "average_temperature_c": 25.54,
+      "active_ac": 10,
+      "active_lamps": 15,
+      "anomaly_count": 0,
+      "alarm_count": 0,
+      "relay_states_confirmed": true,
+      "complete_energy_interval": true,
+      "simulated_minute": 1510.003,
+      "energy_coverage_sim_seconds": 90600.16,
+      "lamp_w_assumption": 40.0,
+      "energy_kwh": 52.86536662,
+      "fixed_energy_kwh": 66.67726928,
+      "energy_saving_percent": 20.715
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "telemetry": {
+    "timestamp_ns": 53962225220748,
+    "total_rooms": 15,
+    "valid_rooms": 15,
+    "invalid_rooms": 0,
+    "inconsistent_records": 0,
+    "occupied_rooms": 14,
+    "average_temperature_c": 24.567,
+    "active_ac": 8,
+    "active_lamps": 14,
+    "anomaly_count": 0,
+    "alarm_count": 0,
+    "relay_states_confirmed": true,
+    "complete_energy_interval": true,
+    "simulated_minute": 39.999,
+    "energy_coverage_sim_seconds": 2399.916,
+    "lamp_w_assumption": 40,
+    "energy_kwh": 0.93865511,
+    "fixed_energy_kwh": 0,
+    "energy_saving_percent": null
+  },
+  "age_seconds": 0.5959181785583496,
+  "summary": "GenAI disabled (use --ollama-model).",
+  "recorded": false
+}

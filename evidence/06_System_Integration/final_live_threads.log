@@ -1,0 +1,17 @@
+     pid tid name                         thread name          STATE          Blocked                     
+11186197   1 ./ipc_security_broker        1                    SIGWAITINFO                                
+11186197   2 ./ipc_security_broker        2                    RECEIVE        1                           
+11186197   3 ./ipc_security_broker        3                    RECEIVE        1                           
+     pid tid name                         thread name          STATE          Blocked                     
+11198487   1 ./sensor_node                1                    NANOSLEEP                                  
+11198487   2 ./sensor_node                2                    RECEIVE        1                           
+11198487   3 ./sensor_node                3                    CONDVAR        (0x8058288)                 
+11198487   4 ./sensor_node                4                    NANOSLEEP                                  
+11198487   5 ./sensor_node                5                    NANOSLEEP                                  
+11198487   6 ./sensor_node                6                    RECEIVE        2                           
+11198487   7 ./sensor_node                7                    RECEIVE        3                           
+11198487   8 ./sensor_node                8                    RECEIVE        4                           
+     pid tid name                         thread name          STATE          Blocked                     
+11210776   1 ./telemetry_genai_client     1                    RECEIVE        1                           
+11210776   2 ./telemetry_genai_client     2                    NANOSLEEP                                  
+11210776   3 ./telemetry_genai_client     3                    NANOSLEEP                                  

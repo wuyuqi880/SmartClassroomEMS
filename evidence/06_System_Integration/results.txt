@@ -1,0 +1,16 @@
+sensor_node_test 0
+actuator_validity_test 0
+sensor_actuator_handoff_test 0
+analytics_test 0
+contention_test 0
+actuator_selftest 0
+sensor_broker_invalid_room_test 0
+ipc_test_client 0
+ipc_event_test 0
+ipc_integration_test 0
+ipc_disconnect_test 0
+sensor_anomaly_injection_test 0
+analytics_fault_test 0
+actuator_integration_test 0
+sensor_broker_fetch_test 0
+DONE
