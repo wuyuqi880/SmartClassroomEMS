@@ -2,7 +2,7 @@
 
 **SCSE 3143 · Ubiquitous Computing · QNX Neutrino SIL · SDG 4**
 
-A software-in-the-loop adaptation of a published occupancy-based classroom energy management system. The prototype simulates 15 classrooms across three buildings, applies real-time lamp/AC control, validates native IPC, and sends aggregate telemetry to a read-only host dashboard.
+A software-in-the-loop adaptation of a published occupancy-based smart classroom energy management system. The prototype simulates 15 classrooms across three buildings, applies real-time lamp/AC control, validates native IPC, and sends aggregate telemetry to a read-only host dashboard.
 
 ## Architecture
 
