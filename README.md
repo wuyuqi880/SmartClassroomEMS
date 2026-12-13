@@ -78,7 +78,7 @@ See [final experimental summary](results/final_verification.md), [experiment con
 | Member | Technical role |
 |---|---|
 | Nada | Sensor and context-aware filtering |
-| Heba | Actuator and watchdog |
+| Hebatulla | Actuator and watchdog |
 | Wu Yuqi | IPC security gateway, final integration and dashboard |
 | Nawseedah | Analytics and fault injection |
 
