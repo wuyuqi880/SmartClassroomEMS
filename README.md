@@ -7,7 +7,7 @@ A software-in-the-loop adaptation of a published occupancy-based classroom energ
 ## Architecture
 
 ```mermaid
-flowchart TD
+flowchart TD 
     S[Three building sensor workers] --> H[Protected sensor snapshot]
     H --> A[Actuator and watchdog]
     A --> M[PI-protected telemetry mailbox]
